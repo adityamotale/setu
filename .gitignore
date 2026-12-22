@@ -1,2 +1,5 @@
-target/
-mcp/target/
+/target
+.local/
+bench_repos/
+*.swp
+.DS_Store

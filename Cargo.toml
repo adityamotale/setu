@@ -1,0 +1,7 @@
+[package]
+name = "setu"
+version = "0.1.0"
+edition = "2024"
+description = "Fast local code-intelligence MCP server"
+
+[dependencies]
