@@ -8,10 +8,16 @@ mod error;
 mod extract;
 mod index;
 mod io;
+mod store;
 mod traits;
 mod types;
 
-use crate::types::{Anchor, AnchorId, AnchorOwner, FileId, RawAnchorOwner, Symbol, SymbolId};
+use crate::store::TurboStore;
+use crate::traits::StorageEngine;
+use crate::types::{
+    Anchor, AnchorId, AnchorOwner, FileId, FileIndexBatch, FileMeta, RawAnchorOwner, Symbol,
+    SymbolId,
+};
 
 fn main() {
     let Some(root_arg) = std::env::args_os().nth(1) else {
@@ -56,6 +62,10 @@ fn main() {
     let mut total_trigrams: usize = 0;
     let mut file_records: Vec<(FileId, String, Vec<String>, Vec<Symbol>)> =
         Vec::with_capacity(extracted.len());
+    let mut store_dir = std::env::temp_dir();
+    store_dir.push(format!("setu_smoke_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&store_dir);
+    let mut store_batches: Vec<FileIndexBatch> = Vec::with_capacity(extracted.len());
 
     for (item, result) in batch.iter().zip(extracted) {
         match result {
@@ -106,14 +116,29 @@ fn main() {
                 }
 
                 let (sym_postings, trigrams) = index::build_symbol_postings(&item.1, &symbols);
-                let _anchor_postings = index::build_anchor_postings(&anchors);
+                let anchor_postings = index::build_anchor_postings(&anchors);
 
                 total_symbols += symbols.len();
                 total_anchors += anchors.len();
                 total_symbol_postings += sym_postings.len();
                 total_trigrams += trigrams.len();
 
-                file_records.push((file_id, item.1.clone(), file.imports, symbols));
+                file_records.push((file_id, item.1.clone(), file.imports, symbols.clone()));
+                store_batches.push(FileIndexBatch {
+                    file: FileMeta {
+                        id: file_id,
+                        path: item.1.clone(),
+                        language: item.0,
+                        content_hash: io::hash_content(&item.2),
+                        modified_unix_secs: 0,
+                        size_bytes: item.2.len() as u64,
+                    },
+                    symbols,
+                    anchors,
+                    symbol_postings: sym_postings,
+                    trigram_postings: trigrams,
+                    anchor_postings,
+                });
             }
             Err(err) => {
                 eprintln!("extract error: {err}");
@@ -144,9 +169,31 @@ fn main() {
         }
     }
 
+    let mut sample_hits = 0usize;
+    match TurboStore::open(&store_dir) {
+        Ok(mut store) => {
+            for batch in store_batches {
+                if let Err(err) = store.upsert_file_index(batch) {
+                    eprintln!("store upsert error: {err}");
+                    break;
+                }
+            }
+            if let Err(err) = store.flush() {
+                eprintln!("store flush error: {err}");
+            }
+            if let Ok(hits) = store.get_symbol_postings("main") {
+                sample_hits = hits.len();
+            }
+        }
+        Err(err) => {
+            eprintln!("store open error: {err}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&store_dir);
+
     let elapsed_ms = start.elapsed().as_millis();
     eprintln!(
-        "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} elapsed_ms={elapsed_ms}"
+        "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} sample_hits={sample_hits} elapsed_ms={elapsed_ms}"
     );
 }
 

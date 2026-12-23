@@ -34,6 +34,7 @@ Before writing your handoff report, run and ensure all pass:
 3. `cargo test`
 
 ## 6. Git Commit Standard
+- **Non-negotiable execution:** Whenever a task instructs you to commit, you MUST complete the commit and verify a clean `git status` before finishing. Never mark a task `Status: DONE` if the commit did not land; if a hard environment error prevents committing after retrying, mark `Status: BLOCKED`.
 - Only commit when the task prompt explicitly instructs you to commit.
 - Format: `[component] Imperative summary (max 72 chars)` followed by a blank line and a concise 2–5 line body explaining what changed and why.
 - Allowed component tags: `[setup]`, `[core]`, `[io]`, `[ast]`, `[search]`, `[store]`, `[lsp]`, `[mcp]`, `[bench]`, `[docs]`, `[fix]`.
