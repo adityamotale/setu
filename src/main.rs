@@ -6,9 +6,12 @@
 
 mod error;
 mod extract;
+mod index;
 mod io;
 mod traits;
 mod types;
+
+use crate::types::{Anchor, AnchorId, AnchorOwner, FileId, RawAnchorOwner, Symbol, SymbolId};
 
 fn main() {
     let Some(root_arg) = std::env::args_os().nth(1) else {
@@ -42,14 +45,75 @@ fn main() {
 
     let file_count = batch.len();
     let extracted = extract::extract_batch_parallel(&batch);
+
+    let mut next_file_id: u32 = 0;
+    let mut next_symbol_id: u32 = 0;
+    let mut next_anchor_id: u32 = 0;
+
     let mut total_symbols: usize = 0;
     let mut total_anchors: usize = 0;
+    let mut total_symbol_postings: usize = 0;
+    let mut total_trigrams: usize = 0;
+    let mut file_records: Vec<(FileId, String, Vec<String>, Vec<Symbol>)> =
+        Vec::with_capacity(extracted.len());
 
-    for result in extracted {
+    for (item, result) in batch.iter().zip(extracted) {
         match result {
             Ok(file) => {
-                total_symbols += file.symbols.len();
-                total_anchors += file.anchors.len();
+                let file_id = FileId(next_file_id);
+                next_file_id = next_file_id.saturating_add(1);
+
+                let mut symbols = Vec::with_capacity(file.symbols.len());
+                for raw in file.symbols {
+                    let id = SymbolId(next_symbol_id);
+                    next_symbol_id = next_symbol_id.saturating_add(1);
+                    symbols.push(Symbol {
+                        id,
+                        file_id,
+                        name: raw.name,
+                        qualified_name: raw.qualified_name,
+                        kind: raw.kind,
+                        start_line: raw.start_line,
+                        end_line: raw.end_line,
+                        start_byte: raw.start_byte,
+                        end_byte: raw.end_byte,
+                        signature: raw.signature,
+                        docstring: raw.docstring,
+                        is_test: raw.is_test,
+                        is_public: raw.is_public,
+                    });
+                }
+
+                let mut anchors = Vec::with_capacity(file.anchors.len());
+                for raw in file.anchors {
+                    let id = AnchorId(next_anchor_id);
+                    next_anchor_id = next_anchor_id.saturating_add(1);
+                    let owner = match raw.owner {
+                        RawAnchorOwner::SymbolIndex(idx) => symbols
+                            .get(idx)
+                            .map(|s| AnchorOwner::Symbol(s.id))
+                            .unwrap_or_else(|| AnchorOwner::Structural(String::new())),
+                        RawAnchorOwner::Structural(tag) => AnchorOwner::Structural(tag),
+                    };
+                    anchors.push(Anchor {
+                        id,
+                        file_id,
+                        owner,
+                        scope: raw.scope,
+                        text: raw.text,
+                        line: raw.line,
+                    });
+                }
+
+                let (sym_postings, trigrams) = index::build_symbol_postings(&item.1, &symbols);
+                let _anchor_postings = index::build_anchor_postings(&anchors);
+
+                total_symbols += symbols.len();
+                total_anchors += anchors.len();
+                total_symbol_postings += sym_postings.len();
+                total_trigrams += trigrams.len();
+
+                file_records.push((file_id, item.1.clone(), file.imports, symbols));
             }
             Err(err) => {
                 eprintln!("extract error: {err}");
@@ -57,9 +121,32 @@ fn main() {
         }
     }
 
+    let import_inputs: Vec<index::FileImportInput<'_>> = file_records
+        .iter()
+        .map(|(file_id, rel_path, imports, _)| index::FileImportInput {
+            file_id: *file_id,
+            rel_path,
+            imports,
+        })
+        .collect();
+    let centrality = index::compute_file_centrality(&import_inputs);
+
+    let mut top_file = "-";
+    let mut top_score = -1.0_f32;
+    for (file_id, rel_path, _, symbols) in &file_records {
+        let score = centrality.get(file_id).copied().unwrap_or(0.0);
+        for sym in symbols {
+            let _ = index::score_symbol_centrality(score, sym.is_public, sym.is_test);
+        }
+        if score > top_score {
+            top_score = score;
+            top_file = rel_path.as_str();
+        }
+    }
+
     let elapsed_ms = start.elapsed().as_millis();
     eprintln!(
-        "extracted {file_count} files, {total_symbols} symbols, {total_anchors} anchors in {elapsed_ms} ms"
+        "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} elapsed_ms={elapsed_ms}"
     );
 }
 
