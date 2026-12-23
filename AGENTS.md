@@ -18,6 +18,7 @@ An external architect designs every task. Your job is strictly to execute the cu
 - **MCP stdout rule:** NEVER use `println!` or write logs to `stdout`. All logging/diagnostics MUST go to `stderr`.
 - **Coordinates:** All line numbers in structs and APIs are **0-based** (`u32`).
 - **Error handling:** No `.unwrap()` or `.expect()` in library/runtime paths (allowed in tests only).
+- **Visibility (Pure Binary Crate):** `setu` is a pure binary crate (`src/main.rs` only, no `src/lib.rs`). Use `pub(crate)` for cross-module items and keep everything else private—never use bare `pub`.
 
 ## 4. Verification Before Finishing
 Before writing your handoff report, run and ensure all pass:
@@ -27,7 +28,9 @@ Before writing your handoff report, run and ensure all pass:
 
 ## 5. Git Commit Standard
 - Only commit when the task prompt explicitly instructs you to commit.
-- Use **Conventional Commits** (`chore:`, `feat:`, `fix:`, `refactor:`, `test:`, `bench:`) with a concise, imperative 1-line subject (max 72 chars).
+- Format: `[component] Imperative summary (max 72 chars)` followed by a blank line and a concise 2–5 line body explaining what changed and why.
+- Allowed component tags: `[setup]`, `[core]`, `[io]`, `[ast]`, `[search]`, `[store]`, `[lsp]`, `[mcp]`, `[bench]`, `[docs]`, `[fix]`.
+- Never use generic AI prefixes like `chore:` or `feat:`. Write like a clear systems engineer so future readers understand the commit without opening the diff.
 - Never commit `.local/`, `target/`, or `bench_repos/`.
 
 ## 6. Mandatory Handoff Report (`.local/report.md`)

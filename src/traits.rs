@@ -1,0 +1,29 @@
+#![allow(dead_code)] // Remove once consumers are wired.
+
+use crate::error::Result;
+use crate::types::{
+    Anchor, AnchorId, AnchorPosting, ExtractedFile, FileId, FileIndexBatch, FileMeta, GraphEdge,
+    Language, Posting, Symbol, SymbolId,
+};
+
+pub(crate) trait LanguageExtractor: Send + Sync {
+    fn language(&self) -> Language;
+    fn extensions(&self) -> &'static [&'static str];
+    fn extract(&self, path: &str, source: &[u8]) -> Result<ExtractedFile>;
+}
+
+pub(crate) trait StorageEngine {
+    fn upsert_file_index(&mut self, batch: FileIndexBatch) -> Result<()>;
+    fn remove_file(&mut self, file_id: FileId) -> Result<()>;
+    fn get_file_by_path(&self, path: &str) -> Result<Option<FileMeta>>;
+    fn get_symbol(&self, id: SymbolId) -> Result<Option<Symbol>>;
+    fn get_file_symbols(&self, file_id: FileId) -> Result<Vec<Symbol>>;
+    fn get_anchor(&self, id: AnchorId) -> Result<Option<Anchor>>;
+    fn get_symbol_postings(&self, token: &str) -> Result<Vec<Posting>>;
+    fn get_trigram_postings(&self, trigram: [u8; 3]) -> Result<Vec<SymbolId>>;
+    fn get_anchor_postings(&self, token: &str) -> Result<Vec<AnchorPosting>>;
+    fn put_edges(&mut self, from: SymbolId, edges: &[GraphEdge]) -> Result<()>;
+    fn get_outgoing_edges(&self, id: SymbolId) -> Result<Vec<GraphEdge>>;
+    fn get_incoming_edges(&self, id: SymbolId) -> Result<Vec<GraphEdge>>;
+    fn flush(&mut self) -> Result<()>;
+}
