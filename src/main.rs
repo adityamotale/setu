@@ -169,21 +169,47 @@ fn main() {
         }
     }
 
+    let extract_ms = start.elapsed().as_millis();
     let mut sample_hits = 0usize;
+    let mut open_ms = 0u128;
+    let mut bulk_ms = 0u128;
+    let mut flush_ms = 0u128;
+    let mut reindex_us = 0u128;
+    let mut query_us = 0u128;
+
+    let sample_reindex = store_batches.first().cloned();
+    let open_t = std::time::Instant::now();
     match TurboStore::open(&store_dir) {
         Ok(mut store) => {
-            for batch in store_batches {
-                if let Err(err) = store.upsert_file_index(batch) {
-                    eprintln!("store upsert error: {err}");
-                    break;
-                }
+            open_ms = open_t.elapsed().as_millis();
+
+            let bulk_t = std::time::Instant::now();
+            if let Err(err) = store.bulk_index(store_batches) {
+                eprintln!("store bulk_index error: {err}");
             }
+            bulk_ms = bulk_t.elapsed().as_millis();
+
+            let flush_t = std::time::Instant::now();
             if let Err(err) = store.flush() {
                 eprintln!("store flush error: {err}");
             }
-            if let Ok(hits) = store.get_symbol_postings("main") {
-                sample_hits = hits.len();
+            flush_ms = flush_t.elapsed().as_millis();
+
+            if let Some(batch) = sample_reindex {
+                let reindex_t = std::time::Instant::now();
+                if let Err(err) = store.upsert_file_index(batch) {
+                    eprintln!("store reindex error: {err}");
+                }
+                reindex_us = reindex_t.elapsed().as_micros();
             }
+
+            let query_t = std::time::Instant::now();
+            for _ in 0..100 {
+                if let Ok(hits) = store.get_symbol_postings("main") {
+                    sample_hits = hits.len();
+                }
+            }
+            query_us = query_t.elapsed().as_micros() / 100;
         }
         Err(err) => {
             eprintln!("store open error: {err}");
@@ -194,6 +220,9 @@ fn main() {
     let elapsed_ms = start.elapsed().as_millis();
     eprintln!(
         "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} sample_hits={sample_hits} elapsed_ms={elapsed_ms}"
+    );
+    eprintln!(
+        "phases: extract_ms={extract_ms} open_ms={open_ms} bulk_ms={bulk_ms} flush_ms={flush_ms} reindex_us={reindex_us} avg_query_us={query_us}"
     );
 }
 

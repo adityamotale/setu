@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
-use turbofox::{TurboCfg, TurboFox};
+use turbofox::{CapacityHint, TurboCfg, TurboFox};
 
 use crate::error::{Result, SetuError};
 use crate::io::hash_content;
@@ -72,9 +72,14 @@ pub(crate) struct TurboStore {
 }
 
 impl TurboStore {
-    /// Opens or creates a TurboFox database in `dir` using manual sync mode.
+    /// Opens or creates a TurboFox database in `dir` using manual sync mode,
+    /// in-memory `DBufSlotCache`, and a default capacity hint to avoid repeated mmap growth.
     pub(crate) fn open(dir: &Path) -> Result<Self> {
-        let db = TurboFox::open_or_create(TurboCfg::manual(dir)).map_err(map_turbo_err)?;
+        let hint = CapacityHint::new().with_kv(16_384, 16, 128);
+        let cfg = TurboCfg::manual(dir)
+            .with_lookup_cache(true)
+            .with_capacity_hint(hint);
+        let db = TurboFox::open_or_create(cfg).map_err(map_turbo_err)?;
         Ok(Self { db })
     }
 
@@ -367,6 +372,147 @@ impl StorageEngine for TurboStore {
             &id_key(b"fat:", fid.0),
             &codec::encode_string_vec(&touched_anc_tokens)?,
         )?;
+
+        Ok(())
+    }
+
+    fn bulk_index(&mut self, batches: Vec<FileIndexBatch>) -> Result<()> {
+        if batches.is_empty() {
+            return Ok(());
+        }
+
+        // Remove any existing entries colliding on FileId or path before aggregating.
+        for batch in &batches {
+            let fid = batch.file.id;
+            if self.get_raw(&id_key(b"f:", fid.0))?.is_some() {
+                self.remove_file(fid)?;
+            }
+            if let Some(existing) = self.get_file_by_path(&batch.file.path)? {
+                self.remove_file(existing.id)?;
+            }
+        }
+
+        let mut new_file_ids: Vec<u32> = Vec::with_capacity(batches.len());
+        let mut path_buckets: BTreeMap<Vec<u8>, Vec<(String, FileId)>> = BTreeMap::new();
+        let mut sym_by_tok: BTreeMap<String, Vec<Posting>> = BTreeMap::new();
+        let mut tri_by_key: BTreeMap<[u8; 3], Vec<u32>> = BTreeMap::new();
+        let mut anc_by_tok: BTreeMap<String, Vec<AnchorPosting>> = BTreeMap::new();
+
+        for batch in batches {
+            let fid = batch.file.id;
+            new_file_ids.push(fid.0);
+
+            self.set_raw(
+                &id_key(b"f:", fid.0),
+                &codec::encode_file_meta(&batch.file)?,
+            )?;
+            let pb_key = path_bucket_key(&batch.file.path);
+            path_buckets
+                .entry(pb_key)
+                .or_default()
+                .push((batch.file.path, fid));
+
+            let mut sym_ids = Vec::with_capacity(batch.symbols.len());
+            for sym in &batch.symbols {
+                self.set_raw(&id_key(b"s:", sym.id.0), &codec::encode_symbol(sym)?)?;
+                sym_ids.push(sym.id.0);
+            }
+            sym_ids.sort_unstable();
+            sym_ids.dedup();
+            self.put_chunked(&id_key(b"fs:", fid.0), &codec::encode_u32_vec(&sym_ids)?)?;
+
+            let mut anc_ids = Vec::with_capacity(batch.anchors.len());
+            for anc in &batch.anchors {
+                self.set_raw(&id_key(b"a:", anc.id.0), &codec::encode_anchor(anc)?)?;
+                anc_ids.push(anc.id.0);
+            }
+            anc_ids.sort_unstable();
+            anc_ids.dedup();
+            self.put_chunked(&id_key(b"fa:", fid.0), &codec::encode_u32_vec(&anc_ids)?)?;
+
+            let mut touched_sym_tokens: BTreeSet<String> = BTreeSet::new();
+            for (tok, posting) in batch.symbol_postings {
+                touched_sym_tokens.insert(tok.clone());
+                sym_by_tok.entry(tok).or_default().push(posting);
+            }
+            let touched_sym_vec: Vec<String> = touched_sym_tokens.into_iter().collect();
+            self.put_chunked(
+                &id_key(b"ft:", fid.0),
+                &codec::encode_string_vec(&touched_sym_vec)?,
+            )?;
+
+            let mut touched_trigrams: BTreeSet<[u8; 3]> = BTreeSet::new();
+            for (tri, sym_id) in batch.trigram_postings {
+                touched_trigrams.insert(tri);
+                tri_by_key.entry(tri).or_default().push(sym_id.0);
+            }
+            let touched_tri_vec: Vec<[u8; 3]> = touched_trigrams.into_iter().collect();
+            self.put_chunked(
+                &id_key(b"fg:", fid.0),
+                &codec::encode_trigram_vec(&touched_tri_vec)?,
+            )?;
+
+            let mut touched_anc_tokens: BTreeSet<String> = BTreeSet::new();
+            for (tok, posting) in batch.anchor_postings {
+                touched_anc_tokens.insert(tok.clone());
+                anc_by_tok.entry(tok).or_default().push(posting);
+            }
+            let touched_anc_vec: Vec<String> = touched_anc_tokens.into_iter().collect();
+            self.put_chunked(
+                &id_key(b"fat:", fid.0),
+                &codec::encode_string_vec(&touched_anc_vec)?,
+            )?;
+        }
+
+        // Write each path bucket key exactly once.
+        for (pb_key, entries) in path_buckets {
+            let mut bucket = match self.get_chunked(&pb_key)? {
+                Some(raw) => codec::decode_path_bucket(&raw)?,
+                None => Vec::new(),
+            };
+            for (path, fid) in entries {
+                bucket.retain(|(p, _)| p != &path);
+                bucket.push((path, fid));
+            }
+            self.put_chunked(&pb_key, &codec::encode_path_bucket(&bucket)?)?;
+        }
+
+        // Update sorted active file ID list once.
+        let mut file_ids = self.load_meta_files()?;
+        file_ids.extend(new_file_ids);
+        file_ids.sort_unstable();
+        file_ids.dedup();
+        self.save_meta_files(&file_ids)?;
+
+        // Write each unique inv:* key exactly once.
+        for (tok, mut new_postings) in sym_by_tok {
+            let key = token_key(b"inv:", &tok);
+            let mut merged = self.get_symbol_postings(&tok)?;
+            merged.append(&mut new_postings);
+            merged.sort_by_key(|p| (p.symbol_id, p.field_mask, p.term_freq));
+            merged.dedup_by_key(|p| p.symbol_id);
+            self.put_chunked(&key, &codec::encode_postings(&merged)?)?;
+        }
+
+        // Write each unique tri:* key exactly once.
+        for (tri, mut new_ids) in tri_by_key {
+            let key = trigram_key(tri);
+            let mut merged = self.load_u32_list(&key)?;
+            merged.append(&mut new_ids);
+            merged.sort_unstable();
+            merged.dedup();
+            self.put_chunked(&key, &codec::encode_u32_vec(&merged)?)?;
+        }
+
+        // Write each unique anc:* key exactly once.
+        for (tok, mut new_postings) in anc_by_tok {
+            let key = token_key(b"anc:", &tok);
+            let mut merged = self.get_anchor_postings(&tok)?;
+            merged.append(&mut new_postings);
+            merged.sort_by_key(|p| (p.anchor_id, p.term_freq));
+            merged.dedup_by_key(|p| p.anchor_id);
+            self.put_chunked(&key, &codec::encode_anchor_postings(&merged)?)?;
+        }
 
         Ok(())
     }
@@ -849,6 +995,121 @@ mod tests {
         assert!(store.get_anchor_postings("missing").unwrap().is_empty());
         assert!(store.get_outgoing_edges(SymbolId(999)).unwrap().is_empty());
         assert!(store.get_incoming_edges(SymbolId(999)).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bulk_index_empty_is_noop() {
+        let dir = unique_temp_dir("bulk_empty");
+        let mut store = TurboStore::open(&dir).unwrap();
+        assert!(store.bulk_index(Vec::new()).is_ok());
+        assert!(store.list_files().unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bulk_index_multiple_files_persists_across_reopen() {
+        let dir = unique_temp_dir("bulk_multi");
+        {
+            let mut store = TurboStore::open(&dir).unwrap();
+            let batches = vec![
+                sample_batch(1, "src/a.rs", 10, "parse_a", 100, "parse", *b"par"),
+                sample_batch(2, "src/b.rs", 20, "parse_b", 200, "parse", *b"par"),
+                sample_batch(3, "src/c.rs", 30, "build_c", 300, "build", *b"bui"),
+            ];
+            store.bulk_index(batches).unwrap();
+            store.flush().unwrap();
+        }
+        {
+            let store = TurboStore::open(&dir).unwrap();
+            assert_eq!(store.list_files().unwrap().len(), 3);
+            assert!(store.get_file_by_path("src/a.rs").unwrap().is_some());
+            assert!(store.get_file_by_path("src/b.rs").unwrap().is_some());
+            assert!(store.get_file_by_path("src/c.rs").unwrap().is_some());
+            assert!(store.get_symbol(SymbolId(10)).unwrap().is_some());
+            assert!(store.get_symbol(SymbolId(20)).unwrap().is_some());
+            assert!(store.get_symbol(SymbolId(30)).unwrap().is_some());
+            assert!(store.get_anchor(AnchorId(100)).unwrap().is_some());
+            assert!(store.get_anchor(AnchorId(200)).unwrap().is_some());
+            assert!(store.get_anchor(AnchorId(300)).unwrap().is_some());
+            assert_eq!(store.get_symbol_postings("parse").unwrap().len(), 2);
+            assert_eq!(store.get_symbol_postings("build").unwrap().len(), 1);
+            assert_eq!(
+                store.get_trigram_postings(*b"par").unwrap(),
+                vec![SymbolId(10), SymbolId(20)]
+            );
+            assert_eq!(
+                store.get_trigram_postings(*b"bui").unwrap(),
+                vec![SymbolId(30)]
+            );
+            assert_eq!(store.get_anchor_postings("boom").unwrap().len(), 3);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bulk_index_merges_and_replaces_existing_file_without_ghosts() {
+        let dir = unique_temp_dir("bulk_replace");
+        let mut store = TurboStore::open(&dir).unwrap();
+        store
+            .upsert_file_index(sample_batch(
+                1, "src/a.rs", 10, "old_a", 100, "old_tok", *b"old",
+            ))
+            .unwrap();
+        store
+            .upsert_file_index(sample_batch(
+                2, "src/b.rs", 20, "keep_b", 200, "shared", *b"sha",
+            ))
+            .unwrap();
+
+        let batches = vec![
+            sample_batch(1, "src/a.rs", 11, "new_a", 101, "shared", *b"sha"),
+            sample_batch(3, "src/c.rs", 30, "new_c", 300, "shared", *b"sha"),
+        ];
+        store.bulk_index(batches).unwrap();
+
+        assert_eq!(store.list_files().unwrap().len(), 3);
+        assert!(store.get_symbol(SymbolId(10)).unwrap().is_none());
+        assert!(store.get_anchor(AnchorId(100)).unwrap().is_none());
+        assert!(store.get_symbol_postings("old_tok").unwrap().is_empty());
+        assert!(store.get_trigram_postings(*b"old").unwrap().is_empty());
+        assert_eq!(store.get_symbol_postings("shared").unwrap().len(), 3);
+        assert_eq!(
+            store.get_trigram_postings(*b"sha").unwrap(),
+            vec![SymbolId(11), SymbolId(20), SymbolId(30)]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_same_file_groups_repeated_token_and_trigram() {
+        let dir = unique_temp_dir("group_single");
+        let mut store = TurboStore::open(&dir).unwrap();
+        let mut batch = sample_batch(1, "src/dup.rs", 0, "sym_0", 0, "common", *b"com");
+        batch.symbol_postings = (0..10u32)
+            .map(|i| {
+                (
+                    "common".to_string(),
+                    Posting {
+                        symbol_id: SymbolId(i),
+                        field_mask: 1,
+                        term_freq: 1,
+                    },
+                )
+            })
+            .collect();
+        batch.trigram_postings = (0..10u32).map(|i| (*b"com", SymbolId(i))).collect();
+
+        store.upsert_file_index(batch).unwrap();
+
+        let postings = store.get_symbol_postings("common").unwrap();
+        assert_eq!(postings.len(), 10);
+        let tris = store.get_trigram_postings(*b"com").unwrap();
+        assert_eq!(tris.len(), 10);
+        for i in 0..10u32 {
+            assert_eq!(postings[i as usize].symbol_id, SymbolId(i));
+            assert_eq!(tris[i as usize], SymbolId(i));
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
