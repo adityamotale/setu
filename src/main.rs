@@ -1,4 +1,5 @@
 mod error;
+mod extract;
 mod io;
 mod traits;
 mod types;
@@ -18,13 +19,12 @@ fn main() {
         }
     };
 
-    let mut total_bytes: u64 = 0;
-    let mut last_hash: u64 = 0;
+    let mut batch = Vec::with_capacity(files.len());
     for file in &files {
         match io::read_source_file(&file.abs_path, io::MAX_FILE_BYTES) {
             Ok(Some(bytes)) => {
-                total_bytes += bytes.len() as u64;
-                last_hash ^= io::hash_content(&bytes);
+                let lang = io::detect_language(&file.abs_path);
+                batch.push((lang, file.rel_path.clone(), bytes));
             }
             Ok(None) => {}
             Err(err) => {
@@ -34,12 +34,26 @@ fn main() {
         }
     }
 
+    let file_count = batch.len();
+    let extracted = extract::extract_batch_parallel(&batch);
+    let mut total_symbols: usize = 0;
+    let mut total_anchors: usize = 0;
+
+    for result in extracted {
+        match result {
+            Ok(file) => {
+                total_symbols += file.symbols.len();
+                total_anchors += file.anchors.len();
+            }
+            Err(err) => {
+                eprintln!("extract error: {err}");
+            }
+        }
+    }
+
     let elapsed_ms = start.elapsed().as_millis();
     eprintln!(
-        "discovered {} files, {} bytes, {} ms (checksum={last_hash:#018x})",
-        files.len(),
-        total_bytes,
-        elapsed_ms
+        "extracted {file_count} files, {total_symbols} symbols, {total_anchors} anchors in {elapsed_ms} ms"
     );
 }
 

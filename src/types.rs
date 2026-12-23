@@ -22,6 +22,16 @@ pub(crate) enum Language {
     Toml,
     Json,
     Sql,
+    Markdown,
+    Go,
+    Env,
+    Shell,
+    Svelte,
+    Vue,
+    Proto,
+    C,
+    Cpp,
+    Makefile,
     Unknown,
 }
 
@@ -76,6 +86,7 @@ pub(crate) enum AnchorScope {
     Route,
     ConfigEnv,
     ErrorMsg,
+    Docs,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -20,20 +20,24 @@ An external architect designs every task. Your job is strictly to execute the cu
 - **Error handling:** No `.unwrap()` or `.expect()` in library/runtime paths (allowed in tests only).
 - **Visibility (Pure Binary Crate):** `setu` is a pure binary crate (`src/main.rs` only, no `src/lib.rs`). Use `pub(crate)` for cross-module items and keep everything else private—never use bare `pub`.
 
-## 4. Verification Before Finishing
+## 4. Testing Integrity & Coverage
+- **Never cheat on tests:** NEVER delete a failing test, weaken an assertion, or alter test expectations to make broken implementation code pass. If a test fails, fix the implementation. Only modify an existing test if the prompt explicitly changes the specification, and document that change under `Deviations / Blockers`.
+- **Test both positive and negative paths:** Every new module must include meaningful unit tests covering happy paths, invalid/malformed inputs, boundary conditions (empty files, nested structures, Unicode/UTF-8), and negative cases (ensuring excluded items are NOT matched).
+
+## 5. Verification Before Finishing
 Before writing your handoff report, run and ensure all pass:
 1. `cargo fmt --check` (run `cargo fmt` if needed)
 2. `cargo clippy --all-targets -- -D warnings`
 3. `cargo test`
 
-## 5. Git Commit Standard
+## 6. Git Commit Standard
 - Only commit when the task prompt explicitly instructs you to commit.
 - Format: `[component] Imperative summary (max 72 chars)` followed by a blank line and a concise 2–5 line body explaining what changed and why.
 - Allowed component tags: `[setup]`, `[core]`, `[io]`, `[ast]`, `[search]`, `[store]`, `[lsp]`, `[mcp]`, `[bench]`, `[docs]`, `[fix]`.
 - Never use generic AI prefixes like `chore:` or `feat:`. Write like a clear systems engineer so future readers understand the commit without opening the diff.
 - Never commit `.local/`, `target/`, or `bench_repos/`.
 
-## 6. Mandatory Handoff Report (`.local/report.md`)
+## 7. Mandatory Handoff Report (`.local/report.md`)
 At the end of EVERY task, overwrite `.local/report.md` using this exact template (keep it concise, max ~40 lines):
 
 ```md

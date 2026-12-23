@@ -6,7 +6,7 @@ Setu is a fast, local Rust code-intelligence MCP server bridging codebases and
 AI coding harnesses. It maintains an incremental AST-backed index, lexical and
 structural search, and lazy LSP enrichment behind a minimal tool surface.
 
-## Setu v1 MCP Tool Surface
+## Setu v0.1.0 MCP Tool Surface
 
 Setu exposes 4 MCP tools:
 
@@ -15,7 +15,7 @@ Setu exposes 4 MCP tools:
 2. `search_symbols(query, kind?, path?)` — tiered F1 search (exact -> prefix ->
    trigram -> BM25F + centrality + test penalty).
 3. `search_anchored(query, scope?)` — AST-scoped search for `ui_text`, `i18n`,
-   `route`, `config_env`, and `error_msg` returning the owning symbol,
+   `route`, `config_env`, `error_msg`, and `docs` returning the owning symbol,
    component, or HTML section.
 4. `inspect_symbol(symbol_id, depth=1)` — F2 lazy LSP + cached call/type graph
    with hard fan-out caps.

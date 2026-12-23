@@ -1,0 +1,99 @@
+mod common;
+mod html;
+mod js_ts;
+mod python;
+mod rust;
+
+use crate::error::Result;
+use crate::traits::LanguageExtractor;
+use crate::types::{ExtractedFile, Language};
+
+pub(crate) fn extract_file(language: Language, path: &str, source: &[u8]) -> Result<ExtractedFile> {
+    match language {
+        Language::Rust => rust::RustExtractor.extract(path, source),
+        Language::Python => python::PythonExtractor.extract(path, source),
+        Language::JavaScript => js_ts::JsExtractor.extract(path, source),
+        Language::TypeScript => js_ts::TsExtractor.extract(path, source),
+        Language::Html => html::HtmlExtractor.extract(path, source),
+        _ => Ok(ExtractedFile {
+            symbols: Vec::new(),
+            anchors: Vec::new(),
+            imports: Vec::new(),
+        }),
+    }
+}
+
+pub(crate) fn extract_batch_parallel(
+    items: &[(Language, String, Vec<u8>)],
+) -> Vec<Result<ExtractedFile>> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+
+    let workers = (std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        / 2)
+    .clamp(1, 8)
+    .min(items.len());
+
+    let chunk_size = items.len().div_ceil(workers);
+    let mut results = Vec::with_capacity(items.len());
+
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|(lang, path, src)| extract_file(*lang, path, src))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            if let Ok(chunk_res) = handle.join() {
+                results.extend(chunk_res);
+            }
+        }
+    });
+
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_batch_parallel;
+    use crate::types::Language;
+
+    #[test]
+    fn parallel_batch_preserves_order_and_handles_empty() {
+        assert!(extract_batch_parallel(&[]).is_empty());
+
+        let items = vec![
+            (
+                Language::Rust,
+                "a.rs".to_string(),
+                b"pub fn alpha() {}".to_vec(),
+            ),
+            (
+                Language::Python,
+                "b.py".to_string(),
+                b"def beta():\n    pass".to_vec(),
+            ),
+            (
+                Language::Html,
+                "c.html".to_string(),
+                b"<h1>Gamma</h1>".to_vec(),
+            ),
+        ];
+
+        let out = extract_batch_parallel(&items);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].as_ref().expect("a").symbols[0].name, "alpha");
+        assert_eq!(out[1].as_ref().expect("b").symbols[0].name, "beta");
+        assert_eq!(out[2].as_ref().expect("c").anchors[0].text, "Gamma");
+    }
+}

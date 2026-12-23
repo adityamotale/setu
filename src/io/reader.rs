@@ -7,7 +7,9 @@ use crate::error::Result;
 pub(crate) const MAX_FILE_BYTES: u64 = 1_048_576;
 
 const BINARY_PROBE_BYTES: usize = 0x2000;
+#[allow(dead_code)]
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+#[allow(dead_code)]
 const FNV1A_PRIME: u64 = 0x100000001b3;
 
 pub(crate) fn read_source_file(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>> {
@@ -28,6 +30,7 @@ pub(crate) fn read_source_file(path: &Path, max_bytes: u64) -> Result<Option<Vec
     Ok(Some(buf))
 }
 
+#[allow(dead_code)]
 pub(crate) fn hash_content(bytes: &[u8]) -> u64 {
     let mut hash = FNV1A_OFFSET_BASIS;
     for &b in bytes {
