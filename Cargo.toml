@@ -5,3 +5,4 @@ edition = "2024"
 description = "Fast local code-intelligence MCP server"
 
 [dependencies]
+ignore = "0.4.35"

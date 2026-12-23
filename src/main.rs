@@ -1,8 +1,47 @@
 mod error;
+mod io;
 mod traits;
 mod types;
 
-fn main() {}
+fn main() {
+    let Some(root_arg) = std::env::args_os().nth(1) else {
+        return;
+    };
+
+    let start = std::time::Instant::now();
+    let root = std::path::PathBuf::from(root_arg);
+    let files = match io::walk_repo(&root) {
+        Ok(files) => files,
+        Err(err) => {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let mut total_bytes: u64 = 0;
+    let mut last_hash: u64 = 0;
+    for file in &files {
+        match io::read_source_file(&file.abs_path, io::MAX_FILE_BYTES) {
+            Ok(Some(bytes)) => {
+                total_bytes += bytes.len() as u64;
+                last_hash ^= io::hash_content(&bytes);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("error reading {}: {err}", file.rel_path);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    let elapsed_ms = start.elapsed().as_millis();
+    eprintln!(
+        "discovered {} files, {} bytes, {} ms (checksum={last_hash:#018x})",
+        files.len(),
+        total_bytes,
+        elapsed_ms
+    );
+}
 
 #[cfg(test)]
 mod tests {
