@@ -1,7 +1,13 @@
+//! Crate-wide error type and `Result` alias.
+//!
+//! Keeps error variants small and explicit without pulling in extra derive crates.
+//! All runtime paths return `SetuError` instead of panicking.
+
 #![allow(dead_code)] // Remove once consumers are wired.
 
 use std::fmt;
 
+/// Unified error returned across IO, parsing, storage, and input validation.
 #[derive(Debug)]
 pub(crate) enum SetuError {
     Io(std::io::Error),

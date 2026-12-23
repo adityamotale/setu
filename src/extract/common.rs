@@ -1,5 +1,10 @@
+//! Shared helpers for tree-sitter extractors.
+//!
+//! Byte slicing guards against out-of-bounds spans and invalid UTF-8 by returning empty strings.
+
 use tree_sitter::Node;
 
+/// Returns the UTF-8 text covered by `node`, or `""` on invalid bounds or non-UTF-8 bytes.
 pub(crate) fn node_text<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
     let start = node.start_byte();
     let end = node.end_byte();

@@ -1,3 +1,9 @@
+//! JavaScript, JSX, TypeScript, and TSX symbol/import extractor.
+//!
+//! Selects the TSX grammar for `.tsx` paths and promotes uppercase arrow/function expressions
+//! in `.jsx`/`.tsx` files to `SymbolKind::Component`. Only leading `/** ... */` JSDoc comments
+//! are attached as docstrings.
+
 use tree_sitter::{Node, Parser};
 
 use crate::error::{Result, SetuError};

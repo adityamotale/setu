@@ -1,7 +1,13 @@
+//! Filename and extension-based language detection.
+//!
+//! Matching is ASCII case-insensitive. Special filenames (`Makefile`, `.env`, `.env.*`) are
+//! checked before extensions because they may have no extension or an atypical one.
+
 use std::path::Path;
 
 use crate::types::Language;
 
+/// Classifies `path` into a `Language`, returning `Language::Unknown` when unrecognized.
 pub(crate) fn detect_language(path: &Path) -> Language {
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
         if name.eq_ignore_ascii_case("makefile") || name.eq_ignore_ascii_case("gnumakefile") {

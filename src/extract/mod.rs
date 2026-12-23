@@ -1,3 +1,8 @@
+//! Tree-sitter symbol, anchor, and import extraction dispatch.
+//!
+//! Supported languages route to their extractor; unsupported `Language` variants return an
+//! empty `ExtractedFile` without error. `extract_batch_parallel` preserves input ordering.
+
 mod common;
 mod html;
 mod js_ts;
@@ -8,6 +13,7 @@ use crate::error::Result;
 use crate::traits::LanguageExtractor;
 use crate::types::{ExtractedFile, Language};
 
+/// Extracts a single file using the language-specific tree-sitter extractor, if available.
 pub(crate) fn extract_file(language: Language, path: &str, source: &[u8]) -> Result<ExtractedFile> {
     match language {
         Language::Rust => rust::RustExtractor.extract(path, source),

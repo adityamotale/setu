@@ -1,3 +1,9 @@
+//! HTML visible-text anchor extractor using `tree-sitter-html`.
+//!
+//! Emits `AnchorScope::UiText` anchors with structural tag descriptors (`<tag id="...">` /
+//! `<tag class="...">` / `<tag>`). Skips `script`, `style`, `noscript`, `template`, and
+//! punctuation-only text nodes.
+
 use tree_sitter::{Node, Parser};
 
 use crate::error::{Result, SetuError};

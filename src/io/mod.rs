@@ -1,3 +1,5 @@
+//! Repository discovery, language classification, and safe file reading.
+
 mod lang;
 mod reader;
 mod walker;

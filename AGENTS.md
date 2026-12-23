@@ -19,6 +19,9 @@ An external architect designs every task. Your job is strictly to execute the cu
 - **Coordinates:** All line numbers in structs and APIs are **0-based** (`u32`).
 - **Error handling:** No `.unwrap()` or `.expect()` in library/runtime paths (allowed in tests only).
 - **Visibility (Pure Binary Crate):** `setu` is a pure binary crate (`src/main.rs` only, no `src/lib.rs`). Use `pub(crate)` for cross-module items and keep everything else private—never use bare `pub`.
+- **Unsafe policy:** `unsafe_code` is denied crate-wide. Outer layers (`main`, `mcp`, `search`, `extract`) must NEVER use `unsafe`. Inner low-level layers (`io`, `store`) may opt in surgically via `#[allow(unsafe_code)]` only when strictly required for OS-level or storage I/O, and every `unsafe` block must have a `// SAFETY:` comment explaining the upheld invariant.
+- **Documentation standard:** Write for senior systems engineers—direct, technical, human tone, zero robotic filler. Every module must start with a concise `//!` header explaining its responsibility, invariants, and trade-offs. Non-obvious `pub(crate)` types, traits, and functions must have `///` docs stating caller contracts, coordinate/encoding assumptions, and edge cases. Never narrate obvious code.
+- **Formatting & lints:** Enforced via `rustfmt.toml` (`max_width = 100`), `clippy.toml`, and `Cargo.toml [lints]`.
 
 ## 4. Testing Integrity & Coverage
 - **Never cheat on tests:** NEVER delete a failing test, weaken an assertion, or alter test expectations to make broken implementation code pass. If a test fails, fix the implementation. Only modify an existing test if the prompt explicitly changes the specification, and document that change under `Deviations / Blockers`.

@@ -1,3 +1,8 @@
+//! Gitignore-aware repository traversal returning a deterministically sorted file list.
+//!
+//! Hidden files and common build/vendor directories are pruned during traversal. Output paths
+//! are normalized to forward slashes relative to `root` and sorted lexicographically.
+
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -19,6 +24,7 @@ const SKIPPED_DIRS: &[&str] = &[
     ".venv",
 ];
 
+/// Metadata for a single indexable file discovered by `walk_repo`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DiscoveredFile {
     pub(crate) abs_path: PathBuf,
@@ -32,6 +38,10 @@ fn is_skipped_dir(name: &str) -> bool {
     SKIPPED_DIRS.contains(&name)
 }
 
+/// Walks `root`, skipping ignored, hidden, unknown-language, and oversized files.
+///
+/// Returns `SetuError::InvalidInput` if `root` is not a directory. Walk/metadata errors on
+/// individual entries are skipped silently.
 pub(crate) fn walk_repo(root: &Path) -> Result<Vec<DiscoveredFile>> {
     if !root.is_dir() {
         return Err(SetuError::InvalidInput(format!(

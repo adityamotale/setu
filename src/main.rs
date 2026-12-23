@@ -1,3 +1,9 @@
+//! CLI entry point for Setu's extraction pipeline.
+//!
+//! Reads a repository root from `argv[1]`, walks indexable files, reads non-binary sources
+//! within `MAX_FILE_BYTES`, runs parallel tree-sitter extraction, and prints summary timing to
+//! `stderr`. stdout is reserved for the future MCP transport.
+
 mod error;
 mod extract;
 mod io;

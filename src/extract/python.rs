@@ -1,3 +1,9 @@
+//! Python symbol and import extractor using `tree-sitter-python`.
+//!
+//! Unwraps decorated definitions, qualifies class methods as `Class.method`, treats leading
+//! underscore names as private, and extracts only the first body expression string as a
+//! docstring.
+
 use tree_sitter::{Node, Parser};
 
 use crate::error::{Result, SetuError};

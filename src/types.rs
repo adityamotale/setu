@@ -1,3 +1,9 @@
+//! Shared domain types and compact index identifiers.
+//!
+//! All line numbers are 0-based `u32` coordinates and byte offsets are `u32` into the raw source
+//! buffer (capped at `MAX_FILE_BYTES`). Raw extraction types (`RawSymbol`, `RawAnchor`) omit
+//! assigned IDs until the indexer inserts them into storage.
+
 #![allow(dead_code)] // Remove once consumers are wired.
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

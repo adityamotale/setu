@@ -1,3 +1,8 @@
+//! Core internal traits decoupling extraction and storage from orchestration.
+//!
+//! `LanguageExtractor` implementations must be stateless and thread-safe (`Send + Sync`) so
+//! batch extraction can fan out across worker threads with `std::thread::scope`.
+
 #![allow(dead_code)] // Remove once consumers are wired.
 
 use crate::error::Result;
@@ -6,12 +11,17 @@ use crate::types::{
     Language, Posting, Symbol, SymbolId,
 };
 
+/// Extracts symbols, anchors, and imports from a single source buffer.
+///
+/// `source` is raw bytes (may be invalid UTF-8); implementations must not panic on malformed
+/// syntax or truncated buffers. Line numbers in the returned `ExtractedFile` are 0-based `u32`.
 pub(crate) trait LanguageExtractor: Send + Sync {
     fn language(&self) -> Language;
     fn extensions(&self) -> &'static [&'static str];
     fn extract(&self, path: &str, source: &[u8]) -> Result<ExtractedFile>;
 }
 
+/// Persistent index storage contract for files, symbols, anchors, postings, and graph edges.
 pub(crate) trait StorageEngine {
     fn upsert_file_index(&mut self, batch: FileIndexBatch) -> Result<()>;
     fn remove_file(&mut self, file_id: FileId) -> Result<()>;

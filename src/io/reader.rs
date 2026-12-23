@@ -1,9 +1,15 @@
+//! Bounded source file reader with binary filtering and FNV-1a content hashing.
+//!
+//! Files larger than `max_bytes` or containing a NUL byte in the first `0x2000` bytes are
+//! skipped (`Ok(None)`) rather than treated as errors.
+
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
 use crate::error::Result;
 
+/// Default upper bound (1 MiB) for source files eligible for indexing.
 pub(crate) const MAX_FILE_BYTES: u64 = 1_048_576;
 
 const BINARY_PROBE_BYTES: usize = 0x2000;
@@ -12,6 +18,9 @@ const FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
 #[allow(dead_code)]
 const FNV1A_PRIME: u64 = 0x100000001b3;
 
+/// Reads `path` into memory if its size is within `max_bytes` and its prefix looks non-binary.
+///
+/// Returns `Ok(None)` for oversized or binary files; returns `Err` for OS I/O failures.
 pub(crate) fn read_source_file(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();

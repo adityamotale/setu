@@ -1,3 +1,9 @@
+//! Rust symbol and import extractor using `tree-sitter-rust`.
+//!
+//! Qualifies `impl` and `trait` methods as `Container::method`, captures leading `///` doc
+//! comments across intervening attributes, and flags `#[test]` items and everything inside
+//! `#[cfg(test)]` modules with `is_test = true`.
+
 use tree_sitter::{Node, Parser};
 
 use crate::error::{Result, SetuError};
