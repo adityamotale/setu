@@ -80,7 +80,7 @@ fn walk_node(
     if kind == "impl_item" {
         let type_name = node
             .child_by_field_name("type")
-            .map(|n| node_text(n, source).trim().to_string())
+            .map(|n| strip_generics(node_text(n, source)).to_string())
             .filter(|s| !s.is_empty());
         let next_container = type_name.as_deref().or(container);
         let mut cursor = node.walk();
@@ -223,11 +223,82 @@ fn has_pub_visibility(node: Node<'_>, source: &[u8]) -> bool {
     false
 }
 
+fn strip_generics(ty: &str) -> &str {
+    ty.split('<').next().unwrap_or(ty).trim()
+}
+
+fn attr_inner(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    trimmed
+        .strip_prefix("#[")
+        .and_then(|s| s.strip_suffix(']'))
+        .map(str::trim)
+}
+
+fn is_test_attr(raw: &str) -> bool {
+    let Some(inner) = attr_inner(raw) else {
+        return false;
+    };
+    let path = inner.split('(').next().unwrap_or(inner).trim();
+    path == "test" || path.ends_with("::test")
+}
+
+fn is_cfg_test_attr(raw: &str) -> bool {
+    let Some(inner) = attr_inner(raw) else {
+        return false;
+    };
+    let Some(rest) = inner.strip_prefix("cfg") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    let Some(args) = rest.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    contains_standalone_token_outside_strings(args, "test")
+}
+
+fn contains_standalone_token_outside_strings(input: &str, token: &str) -> bool {
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if &input[start..i] == token {
+                return true;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn has_test_attr(node: Node<'_>, source: &[u8]) -> bool {
     let mut prev = node.prev_named_sibling();
     while let Some(sib) = prev {
         if sib.kind() == "attribute_item" {
-            if node_text(sib, source).contains("test") {
+            if is_test_attr(node_text(sib, source)) {
                 return true;
             }
             prev = sib.prev_named_sibling();
@@ -244,8 +315,7 @@ fn has_cfg_test_attr(node: Node<'_>, source: &[u8]) -> bool {
     let mut prev = node.prev_named_sibling();
     while let Some(sib) = prev {
         if sib.kind() == "attribute_item" {
-            let text = node_text(sib, source);
-            if text.contains("cfg") && text.contains("test") {
+            if is_cfg_test_attr(node_text(sib, source)) {
                 return true;
             }
             prev = sib.prev_named_sibling();
@@ -394,8 +464,77 @@ mod tests {
         assert!(empty.imports.is_empty());
 
         let broken = RustExtractor
-            .extract("broken.rs", b"pub fn oops( { let x = ;")
+            .extract(
+                "broken.rs",
+                b"pub fn oops( { let x = ; }\npub fn valid_sibling() {}\n",
+            )
             .expect("broken must not error");
-        let _ = broken.symbols.len();
+        assert!(broken.symbols.iter().any(|s| s.name == "valid_sibling"));
+    }
+
+    #[test]
+    fn handles_generic_impls_trait_defaults_and_test_attr_negatives() {
+        let src = r#"
+#[cfg(feature = "testing")]
+pub fn feature_gated() {}
+
+#[allow(dead_code)] // test
+pub fn commented_fn() {}
+
+#[tokio::test]
+async fn async_unit() {}
+
+pub struct Store<'a, T> {
+    data: &'a T,
+}
+
+impl<'a, T> Store<'a, T> {
+    pub fn get(&self) -> &'a T {
+        self.data
+    }
+}
+
+pub trait MyTrait {
+    fn default_fn(&self) {}
+}
+"#;
+        let extracted = RustExtractor
+            .extract("src/store.rs", src.as_bytes())
+            .expect("rust extract");
+
+        let feature_gated = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "feature_gated")
+            .expect("feature_gated");
+        assert!(!feature_gated.is_test);
+
+        let commented_fn = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "commented_fn")
+            .expect("commented_fn");
+        assert!(!commented_fn.is_test);
+
+        let async_unit = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "async_unit")
+            .expect("async_unit");
+        assert!(async_unit.is_test);
+
+        let get = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "get")
+            .expect("get");
+        assert_eq!(get.qualified_name, "Store::get");
+
+        let default_fn = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "default_fn")
+            .expect("default_fn");
+        assert_eq!(default_fn.qualified_name, "MyTrait::default_fn");
     }
 }

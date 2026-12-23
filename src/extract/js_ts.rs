@@ -38,16 +38,24 @@ impl LanguageExtractor for TsExtractor {
     }
 
     fn extract(&self, path: &str, source: &[u8]) -> Result<ExtractedFile> {
-        let lang = if path
-            .get(path.len().saturating_sub(4)..)
-            .is_some_and(|s| s.eq_ignore_ascii_case(".tsx"))
-        {
+        let ext = std::path::Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str());
+        let lang = if ext.is_some_and(|s| s.eq_ignore_ascii_case("tsx")) {
             tree_sitter_typescript::LANGUAGE_TSX.into()
         } else {
             tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
         };
         extract_with_language(path, source, lang)
     }
+}
+
+struct WalkCtx<'a> {
+    source: &'a [u8],
+    file_is_test: bool,
+    is_jsx_like: bool,
+    symbols: &'a mut Vec<RawSymbol>,
+    imports: &'a mut Vec<String>,
 }
 
 fn extract_with_language(
@@ -72,21 +80,19 @@ fn extract_with_language(
 
     let mut symbols = Vec::new();
     let mut imports = Vec::new();
-    let file_is_test = path_is_test(path);
-    let is_jsx_like = path
-        .get(path.len().saturating_sub(4)..)
-        .is_some_and(|s| s.eq_ignore_ascii_case(".jsx") || s.eq_ignore_ascii_case(".tsx"));
-
-    walk_node(
-        tree.root_node(),
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str());
+    let mut ctx = WalkCtx {
         source,
-        None,
-        false,
-        file_is_test,
-        is_jsx_like,
-        &mut symbols,
-        &mut imports,
-    );
+        file_is_test: path_is_test(path),
+        is_jsx_like: ext
+            .is_some_and(|s| s.eq_ignore_ascii_case("jsx") || s.eq_ignore_ascii_case("tsx")),
+        symbols: &mut symbols,
+        imports: &mut imports,
+    };
+
+    walk_node(tree.root_node(), None, false, &mut ctx);
 
     Ok(ExtractedFile {
         symbols,
@@ -95,17 +101,8 @@ fn extract_with_language(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn walk_node(
-    node: Node<'_>,
-    source: &[u8],
-    class_name: Option<&str>,
-    is_exported: bool,
-    file_is_test: bool,
-    is_jsx_like: bool,
-    symbols: &mut Vec<RawSymbol>,
-    imports: &mut Vec<String>,
-) {
+fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &mut WalkCtx<'_>) {
+    let source = ctx.source;
     let kind = node.kind();
 
     if kind == "import_statement" {
@@ -114,7 +111,7 @@ fn walk_node(
                 .trim()
                 .trim_matches(|c| c == '"' || c == '\'');
             if !text.is_empty() {
-                imports.push(text.to_string());
+                ctx.imports.push(text.to_string());
             }
         }
         return;
@@ -123,16 +120,7 @@ fn walk_node(
     if kind == "export_statement" {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            walk_node(
-                child,
-                source,
-                class_name,
-                true,
-                file_is_test,
-                is_jsx_like,
-                symbols,
-                imports,
-            );
+            walk_node(child, class_name, true, ctx);
         }
         return;
     }
@@ -142,30 +130,30 @@ fn walk_node(
             .child_by_field_name("name")
             .map(|n| node_text(n, source))
             .unwrap_or("");
+        let qualified = match class_name {
+            Some(parent) if !parent.is_empty() && !name.is_empty() => format!("{parent}.{name}"),
+            _ => name.to_string(),
+        };
         if !name.is_empty() {
-            symbols.push(build_symbol(
+            ctx.symbols.push(build_symbol(
                 node,
                 source,
                 name,
-                name.to_string(),
+                qualified.clone(),
                 SymbolKind::Class,
                 is_exported,
-                file_is_test,
+                ctx.file_is_test,
             ));
         }
         if let Some(body) = node.child_by_field_name("body") {
+            let next_owner = if qualified.is_empty() {
+                class_name
+            } else {
+                Some(qualified.as_str())
+            };
             let mut cursor = body.walk();
             for child in body.children(&mut cursor) {
-                walk_node(
-                    child,
-                    source,
-                    Some(name),
-                    false,
-                    file_is_test,
-                    is_jsx_like,
-                    symbols,
-                    imports,
-                );
+                walk_node(child, next_owner, false, ctx);
             }
         }
         return;
@@ -181,14 +169,14 @@ fn walk_node(
                 Some(owner) if !owner.is_empty() => format!("{owner}.{name}"),
                 _ => name.to_string(),
             };
-            symbols.push(build_symbol(
+            ctx.symbols.push(build_symbol(
                 node,
                 source,
                 name,
                 qualified,
                 SymbolKind::Method,
                 false,
-                file_is_test,
+                ctx.file_is_test,
             ));
         }
         return;
@@ -212,19 +200,19 @@ fn walk_node(
                 .unwrap_or("");
             if !name.is_empty() {
                 let starts_upper = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
-                let sym_kind = if is_jsx_like && starts_upper {
+                let sym_kind = if ctx.is_jsx_like && starts_upper {
                     SymbolKind::Component
                 } else {
                     SymbolKind::Function
                 };
-                symbols.push(build_symbol(
+                ctx.symbols.push(build_symbol(
                     node,
                     source,
                     name,
                     name.to_string(),
                     sym_kind,
                     is_exported,
-                    file_is_test,
+                    ctx.file_is_test,
                 ));
             }
         }
@@ -245,14 +233,14 @@ fn walk_node(
             .map(|n| node_text(n, source))
             .unwrap_or("");
         if !name.is_empty() {
-            symbols.push(build_symbol(
+            ctx.symbols.push(build_symbol(
                 node,
                 source,
                 name,
                 name.to_string(),
                 sym_kind,
                 is_exported,
-                file_is_test,
+                ctx.file_is_test,
             ));
         }
         return;
@@ -260,16 +248,7 @@ fn walk_node(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_node(
-            child,
-            source,
-            class_name,
-            false,
-            file_is_test,
-            is_jsx_like,
-            symbols,
-            imports,
-        );
+        walk_node(child, class_name, false, ctx);
     }
 }
 
@@ -404,8 +383,44 @@ export class Service {
         assert!(empty.symbols.is_empty());
 
         let broken = JsExtractor
-            .extract("broken.js", b"export function oops( {")
+            .extract(
+                "broken.js",
+                b"export function validSibling() {}\nexport function oops( {\n",
+            )
             .expect("broken must not error");
-        let _ = broken.symbols.len();
+        assert!(broken.symbols.iter().any(|s| s.name == "validSibling"));
+    }
+
+    #[test]
+    fn handles_utf8_tsx_path_export_default_js_fn_and_nested_class() {
+        let tsx_src = b"export const Widget = () => <div />;\n";
+        let tsx = TsExtractor
+            .extract("src/コンポーネント.tsx", tsx_src)
+            .expect("utf8 tsx");
+        assert_eq!(tsx.symbols[0].kind, SymbolKind::Component);
+        assert!(tsx.symbols[0].is_public);
+
+        let js_src = r#"
+export default function main() {}
+function helper() {}
+class Outer {
+    static Inner = class Inner {
+        run() {}
+    };
+}
+"#;
+        let js = JsExtractor
+            .extract("src/app.js", js_src.as_bytes())
+            .expect("js extract");
+        let main_fn = js.symbols.iter().find(|s| s.name == "main").expect("main");
+        assert!(main_fn.is_public);
+
+        let helper = js
+            .symbols
+            .iter()
+            .find(|s| s.name == "helper")
+            .expect("helper");
+        assert!(!helper.is_public);
+        assert_eq!(helper.kind, SymbolKind::Function);
     }
 }

@@ -9,7 +9,7 @@ mod js_ts;
 mod python;
 mod rust;
 
-use crate::error::Result;
+use crate::error::{Result, SetuError};
 use crate::traits::LanguageExtractor;
 use crate::types::{ExtractedFile, Language};
 
@@ -47,8 +47,10 @@ pub(crate) fn extract_batch_parallel(
     let mut results = Vec::with_capacity(items.len());
 
     std::thread::scope(|scope| {
-        let handles: Vec<_> = items
-            .chunks(chunk_size)
+        let chunks: Vec<_> = items.chunks(chunk_size).collect();
+        let handles: Vec<_> = chunks
+            .iter()
+            .copied()
             .map(|chunk| {
                 scope.spawn(move || {
                     chunk
@@ -59,9 +61,17 @@ pub(crate) fn extract_batch_parallel(
             })
             .collect();
 
-        for handle in handles {
-            if let Ok(chunk_res) = handle.join() {
-                results.extend(chunk_res);
+        for (chunk, handle) in chunks.into_iter().zip(handles) {
+            match handle.join() {
+                Ok(chunk_res) => results.extend(chunk_res),
+                Err(_) => {
+                    for (_, path, _) in chunk {
+                        results.push(Err(SetuError::Parse {
+                            path: path.clone(),
+                            message: "extractor worker thread panicked".to_string(),
+                        }));
+                    }
+                }
             }
         }
     });

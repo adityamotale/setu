@@ -98,6 +98,8 @@ fn walk_node(node: Node<'_>, source: &[u8], owner: &str, skip: bool, anchors: &m
 fn element_descriptor(node: Node<'_>, source: &[u8]) -> (String, String) {
     let mut tag = String::new();
     let mut id_val = None;
+    let mut test_id_val = None;
+    let mut aria_label_val = None;
     let mut class_val = None;
 
     let mut cursor = node.walk();
@@ -122,6 +124,10 @@ fn element_descriptor(node: Node<'_>, source: &[u8]) -> (String, String) {
                 });
                 if name.eq_ignore_ascii_case("id") {
                     id_val = value;
+                } else if name.eq_ignore_ascii_case("data-testid") {
+                    test_id_val = value;
+                } else if name.eq_ignore_ascii_case("aria-label") {
+                    aria_label_val = value;
                 } else if name.eq_ignore_ascii_case("class") {
                     class_val = value;
                 }
@@ -132,6 +138,10 @@ fn element_descriptor(node: Node<'_>, source: &[u8]) -> (String, String) {
 
     let owner = if let Some(id) = id_val.filter(|s| !s.is_empty()) {
         format!("<{tag} id=\"{id}\">")
+    } else if let Some(test_id) = test_id_val.filter(|s| !s.is_empty()) {
+        format!("<{tag} data-testid=\"{test_id}\">")
+    } else if let Some(aria) = aria_label_val.filter(|s| !s.is_empty()) {
+        format!("<{tag} aria-label=\"{aria}\">")
     } else if let Some(class) = class_val.filter(|s| !s.is_empty()) {
         format!("<{tag} class=\"{class}\">")
     } else if !tag.is_empty() {
@@ -216,5 +226,33 @@ mod tests {
             .extract("broken.html", b"<div id=\"x\"><p>Unclosed")
             .expect("broken must not error");
         assert_eq!(broken.anchors.len(), 1);
+    }
+
+    #[test]
+    fn skips_template_and_uses_owner_attribute_priority() {
+        let src = r#"
+<section data-testid="hero" class="hero-cls">Hero Title</section>
+<button aria-label="Close modal" class="btn">X</button>
+<template><div>Hidden template text</div></template>
+"#;
+        let extracted = HtmlExtractor
+            .extract("page.html", src.as_bytes())
+            .expect("html extract");
+
+        assert_eq!(extracted.anchors.len(), 2);
+        assert_eq!(
+            extracted.anchors[0].owner,
+            RawAnchorOwner::Structural("<section data-testid=\"hero\">".to_string())
+        );
+        assert_eq!(
+            extracted.anchors[1].owner,
+            RawAnchorOwner::Structural("<button aria-label=\"Close modal\">".to_string())
+        );
+        assert!(
+            !extracted
+                .anchors
+                .iter()
+                .any(|a| a.text.contains("Hidden template"))
+        );
     }
 }

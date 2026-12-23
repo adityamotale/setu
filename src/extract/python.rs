@@ -92,21 +92,30 @@ fn walk_node(
             .child_by_field_name("name")
             .map(|n| node_text(n, source))
             .unwrap_or("");
+        let qualified = match class_name {
+            Some(parent) if !parent.is_empty() && !name.is_empty() => format!("{parent}.{name}"),
+            _ => name.to_string(),
+        };
         if !name.is_empty() {
-            let is_test = file_is_test || name.starts_with("test_") || name.starts_with("Test");
+            let is_test = file_is_test || name.starts_with("test_");
             symbols.push(build_symbol(
                 node,
                 source,
                 name,
-                name.to_string(),
+                qualified.clone(),
                 SymbolKind::Class,
                 is_test,
             ));
         }
         if let Some(body) = node.child_by_field_name("body") {
+            let next_owner = if qualified.is_empty() {
+                class_name
+            } else {
+                Some(qualified.as_str())
+            };
             let mut cursor = body.walk();
             for child in body.children(&mut cursor) {
-                walk_node(child, source, Some(name), file_is_test, symbols, imports);
+                walk_node(child, source, next_owner, file_is_test, symbols, imports);
             }
         }
         return;
@@ -122,7 +131,7 @@ fn walk_node(
                 Some(owner) if !owner.is_empty() => (SymbolKind::Method, format!("{owner}.{name}")),
                 _ => (SymbolKind::Function, name.to_string()),
             };
-            let is_test = file_is_test || name.starts_with("test_") || name.starts_with("Test");
+            let is_test = file_is_test || name.starts_with("test_");
             symbols.push(build_symbol(
                 node, source, name, qualified, sym_kind, is_test,
             ));
@@ -182,7 +191,22 @@ fn extract_docstring(node: Node<'_>, source: &[u8]) -> String {
 }
 
 fn strip_python_quotes(raw: &str) -> &str {
-    let trimmed = raw.trim();
+    let mut trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let mut prefix_len = 0;
+    while prefix_len < 2 && prefix_len < bytes.len() {
+        match bytes[prefix_len].to_ascii_lowercase() {
+            b'r' | b'u' | b'b' | b'f' => prefix_len += 1,
+            _ => break,
+        }
+    }
+    if prefix_len > 0
+        && bytes
+            .get(prefix_len)
+            .is_some_and(|&b| b == b'"' || b == b'\'')
+    {
+        trimmed = &trimmed[prefix_len..];
+    }
     for delim in ["\"\"\"", "'''", "\"", "'"] {
         if let Some(inner) = trimmed
             .strip_prefix(delim)
@@ -269,8 +293,50 @@ def test_login():
         assert!(empty.symbols.is_empty());
 
         let broken = PythonExtractor
-            .extract("broken.py", b"def oops(:\n    pass")
+            .extract(
+                "broken.py",
+                b"def oops(:\n    pass\n\ndef valid_sibling():\n    return 1\n",
+            )
             .expect("broken must not error");
-        let _ = broken.symbols.len();
+        assert!(broken.symbols.iter().any(|s| s.name == "valid_sibling"));
+    }
+
+    #[test]
+    fn handles_raw_docstrings_nested_classes_and_test_data_negative() {
+        let src = r#"
+class TestData:
+    r"""Raw docstring \n kept."""
+    pass
+
+class Outer:
+    class Inner:
+        def run(self):
+            pass
+"#;
+        let extracted = PythonExtractor
+            .extract("src/models.py", src.as_bytes())
+            .expect("python extract");
+
+        let test_data = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "TestData")
+            .expect("TestData");
+        assert!(!test_data.is_test);
+        assert_eq!(test_data.docstring, r"Raw docstring \n kept.");
+
+        let inner = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "Inner")
+            .expect("Inner");
+        assert_eq!(inner.qualified_name, "Outer.Inner");
+
+        let run = extracted
+            .symbols
+            .iter()
+            .find(|s| s.name == "run")
+            .expect("run");
+        assert_eq!(run.qualified_name, "Outer.Inner.run");
     }
 }

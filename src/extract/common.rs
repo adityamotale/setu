@@ -14,6 +14,9 @@ pub(crate) fn node_text<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
     std::str::from_utf8(slice).unwrap_or("")
 }
 
+const MAX_SIGNATURE_SCAN_BYTES: usize = 0x400;
+const MAX_SIGNATURE_CHARS: usize = 200;
+
 pub(crate) fn extract_signature(node: Node<'_>, source: &[u8], body_delimiters: &[u8]) -> String {
     let start = node.start_byte();
     let end = node.end_byte();
@@ -21,29 +24,33 @@ pub(crate) fn extract_signature(node: Node<'_>, source: &[u8], body_delimiters: 
         return String::new();
     };
 
-    let mut cut = slice.len();
-    for (idx, &byte) in slice.iter().enumerate() {
-        if body_delimiters.contains(&byte) || byte == b'\n' || byte == b'\r' {
+    let scan_len = slice.len().min(MAX_SIGNATURE_SCAN_BYTES);
+    let mut cut = scan_len;
+    for (idx, &byte) in slice[..scan_len].iter().enumerate() {
+        if body_delimiters.contains(&byte) {
             cut = idx;
             break;
         }
     }
 
     let raw = std::str::from_utf8(slice.get(..cut).unwrap_or(&[])).unwrap_or("");
-    let mut normalized = String::with_capacity(raw.len().min(200));
+    let mut normalized = String::with_capacity(raw.len().min(MAX_SIGNATURE_CHARS));
     let mut prev_space = false;
+    let mut char_count = 0usize;
 
     for ch in raw.chars() {
         if ch.is_whitespace() {
             if !normalized.is_empty() && !prev_space {
                 normalized.push(' ');
                 prev_space = true;
+                char_count += 1;
             }
         } else {
             normalized.push(ch);
             prev_space = false;
+            char_count += 1;
         }
-        if normalized.chars().count() >= 200 {
+        if char_count >= MAX_SIGNATURE_CHARS {
             break;
         }
     }
@@ -74,5 +81,41 @@ mod tests {
         assert!(path_is_test("src/app.spec.js"));
         assert!(!path_is_test("src/contest.rs"));
         assert!(!path_is_test("src/main.rs"));
+    }
+
+    #[test]
+    fn extract_signature_handles_multiline_and_utf8_truncation() {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .expect("rust lang");
+        let rust_src = b"pub fn alpha(\n    a: i32,\n    b: &str,\n) -> bool {\n    true\n}\n";
+        let tree = parser.parse(rust_src, None).expect("parse");
+        let fn_node = tree.root_node().named_child(0).expect("fn node");
+        assert_eq!(
+            super::extract_signature(fn_node, rust_src, b"{;"),
+            "pub fn alpha( a: i32, b: &str, ) -> bool"
+        );
+
+        let long_name = "あ".repeat(250);
+        let long_src = format!("fn {long_name}() {{}}");
+        let long_tree = parser.parse(long_src.as_bytes(), None).expect("parse long");
+        let long_fn = long_tree.root_node().named_child(0).expect("long fn");
+        let sig = super::extract_signature(long_fn, long_src.as_bytes(), b"{;");
+        assert_eq!(sig.chars().count(), 200);
+    }
+
+    #[test]
+    fn node_text_handles_valid_and_invalid_utf8() {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .expect("rust lang");
+        let valid = b"fn ok() {}";
+        let tree = parser.parse(valid, None).expect("parse");
+        assert_eq!(super::node_text(tree.root_node(), valid), "fn ok() {}");
+
+        let invalid = [0xffu8, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8, 0xf7, 0xf6];
+        assert_eq!(super::node_text(tree.root_node(), &invalid), "");
     }
 }

@@ -162,4 +162,23 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn walk_repo_rejects_missing_and_non_directory_paths() {
+        let dir = unique_temp_dir("invalid");
+        let missing = dir.join("does_not_exist");
+        assert!(matches!(
+            walk_repo(&missing),
+            Err(crate::error::SetuError::InvalidInput(_))
+        ));
+
+        let file = dir.join("file.rs");
+        fs::write(&file, b"fn main() {}\n").unwrap();
+        assert!(matches!(
+            walk_repo(&file),
+            Err(crate::error::SetuError::InvalidInput(_))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

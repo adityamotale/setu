@@ -28,8 +28,13 @@ pub(crate) fn read_source_file(path: &Path, max_bytes: u64) -> Result<Option<Vec
         return Ok(None);
     }
 
-    let mut buf = Vec::with_capacity(len as usize);
-    file.read_to_end(&mut buf)?;
+    let mut buf = Vec::with_capacity(usize::try_from(len.min(max_bytes)).unwrap_or(0));
+    file.by_ref()
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Ok(None);
+    }
 
     let probe_len = BINARY_PROBE_BYTES.min(buf.len());
     if buf[..probe_len].contains(&0u8) {
@@ -94,6 +99,31 @@ mod tests {
         let large = dir.join("big.rs");
         fs::write(&large, vec![b'a'; 64]).unwrap();
         assert_eq!(read_source_file(&large, 32).unwrap(), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_source_file_boundary_missing_and_late_nul() {
+        let dir = unique_temp_dir("boundaries");
+
+        let missing = dir.join("missing.rs");
+        assert!(read_source_file(&missing, 1024).is_err());
+
+        let exact = dir.join("exact.rs");
+        let exact_bytes = vec![b'x'; 32];
+        fs::write(&exact, &exact_bytes).unwrap();
+        assert_eq!(read_source_file(&exact, 32).unwrap(), Some(exact_bytes));
+
+        let over = dir.join("over.rs");
+        fs::write(&over, vec![b'x'; 33]).unwrap();
+        assert_eq!(read_source_file(&over, 32).unwrap(), None);
+
+        let late_nul = dir.join("late_nul.rs");
+        let mut content = vec![b'a'; 0x2000];
+        content.push(0u8);
+        fs::write(&late_nul, &content).unwrap();
+        assert_eq!(read_source_file(&late_nul, 0x4000).unwrap(), Some(content));
 
         let _ = fs::remove_dir_all(&dir);
     }
