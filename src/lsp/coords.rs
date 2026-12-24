@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use crate::error::{Result, SetuError};
 
 /// 0-based LSP position (`character` counts UTF-16 code units from line start).
-#[allow(dead_code)] // Staged for Task 9b/9c
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct LspPosition {
     pub(crate) line: u32,
@@ -17,7 +16,6 @@ pub(crate) struct LspPosition {
 }
 
 /// Half-open LSP range `[start, end)`.
-#[allow(dead_code)] // Staged for Task 9b/9c
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct LspRange {
     pub(crate) start: LspPosition,
@@ -150,7 +148,6 @@ impl LineIndex {
 /// Converts an absolute filesystem path into an RFC 3986 `file://` URI.
 ///
 /// Rejects relative paths and non-UTF-8 paths with `SetuError::Lsp`.
-#[allow(dead_code)] // Staged for Task 9b/9c
 pub(crate) fn path_to_file_uri(path: &Path) -> Result<String> {
     let raw = path
         .to_str()

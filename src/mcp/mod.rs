@@ -3,7 +3,7 @@
 //! Operates on single JSON-RPC lines so unit tests, a `stdio` shim, and a background daemon can
 //! share the exact same dispatch logic. Notifications (requests without `id`) return `None`.
 
-mod protocol;
+pub(crate) mod protocol;
 mod tools;
 
 use serde_json::{Value, json};
