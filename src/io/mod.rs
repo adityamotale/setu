@@ -4,6 +4,7 @@ mod lang;
 mod reader;
 mod walker;
 
+#[allow(unused_imports)]
 pub(crate) use lang::detect_language;
 #[allow(unused_imports)]
 pub(crate) use reader::hash_content;

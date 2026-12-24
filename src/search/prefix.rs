@@ -107,7 +107,6 @@ impl PrefixIndex {
 
     /// Replaces index entries for a re-indexed file by removing `old_symbol_ids` and inserting
     /// `new_symbols`.
-    #[allow(dead_code)]
     pub(crate) fn upsert_file_symbols(
         &mut self,
         old_symbol_ids: &[SymbolId],

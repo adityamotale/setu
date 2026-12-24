@@ -24,6 +24,7 @@ const CHUNK_SIZE: usize = 60_000;
 const CHUNK_TAG_INLINE: u8 = 0;
 const CHUNK_TAG_SPLIT: u8 = 1;
 const META_FILES_KEY: &[u8] = b"meta:files";
+const META_CENTRALITY_KEY: &[u8] = b"meta:centrality";
 const ID_BUCKET_SHIFT: u32 = 4;
 
 fn map_turbo_err(err: impl std::fmt::Display) -> SetuError {
@@ -268,6 +269,27 @@ impl TurboStore {
             Some(raw) => codec::decode_u32_vec(&raw),
             None => Ok(Vec::new()),
         }
+    }
+
+    /// Returns monotonic next `(file_id, symbol_id, anchor_id)` counters strictly greater than
+    /// any ID currently persisted in the store.
+    pub(crate) fn next_ids(&self) -> Result<(u32, u32, u32)> {
+        let mut next_file = 0u32;
+        let mut next_sym = 0u32;
+        let mut next_anc = 0u32;
+        for id in self.load_meta_files()? {
+            next_file = next_file.max(id.saturating_add(1));
+            if let Some(raw) = self.get_chunked(&id_key(b"f:", id))? {
+                let rec = codec::decode_file_record(&raw)?;
+                for sid in rec.sym_ids {
+                    next_sym = next_sym.max(sid.saturating_add(1));
+                }
+                for aid in rec.anc_ids {
+                    next_anc = next_anc.max(aid.saturating_add(1));
+                }
+            }
+        }
+        Ok((next_file, next_sym, next_anc))
     }
 }
 
@@ -896,6 +918,21 @@ impl StorageEngine for TurboStore {
     fn get_incoming_edges(&self, id: SymbolId) -> Result<Vec<GraphEdge>> {
         match self.get_chunked(&id_key(b"in:", id.0))? {
             Some(raw) => codec::decode_edges(&raw),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn put_centrality(&mut self, scores: &[(FileId, f32)]) -> Result<()> {
+        if scores.is_empty() {
+            self.del_chunked(META_CENTRALITY_KEY)
+        } else {
+            self.put_chunked(META_CENTRALITY_KEY, &codec::encode_centrality(scores))
+        }
+    }
+
+    fn get_centrality(&self) -> Result<Vec<(FileId, f32)>> {
+        match self.get_chunked(META_CENTRALITY_KEY)? {
+            Some(raw) => codec::decode_centrality(&raw),
             None => Ok(Vec::new()),
         }
     }
@@ -1723,5 +1760,44 @@ mod tests {
                 "hot query p95 exceeded 1ms budget: {hot_query_p95_us} us"
             );
         }
+    }
+
+    #[test]
+    fn centrality_persists_across_reopen_and_preserves_repo_map_order() {
+        use crate::search::{RepoMapRequest, SearchEngine};
+
+        let dir = unique_temp_dir("centrality");
+        {
+            let mut store = TurboStore::open(&dir).unwrap();
+            let leaf = sample_batch(1, "src/leaf.rs", 10, "leaf_fn", 100, "leaf", *b"lea");
+            let hub = sample_batch(2, "src/hub.rs", 20, "hub_fn", 101, "hub", *b"hub");
+            store.upsert_file_index(leaf).unwrap();
+            store.upsert_file_index(hub).unwrap();
+            let scores = vec![(FileId(1), 0.1_f32), (FileId(2), 0.9_f32)];
+            store.put_centrality(&scores).unwrap();
+            store.flush().unwrap();
+        }
+        {
+            let store = TurboStore::open(&dir).unwrap();
+            assert_eq!(
+                store.get_centrality().unwrap(),
+                vec![(FileId(1), 0.1_f32), (FileId(2), 0.9_f32)]
+            );
+            let engine = SearchEngine::from_store(&store).unwrap();
+            let map = engine
+                .get_repo_map(
+                    &store,
+                    &RepoMapRequest {
+                        path_prefix: None,
+                        max_tokens: 1_000,
+                        include_tests: false,
+                    },
+                )
+                .unwrap();
+            let hub_pos = map.rendered.find("src/hub.rs").unwrap();
+            let leaf_pos = map.rendered.find("src/leaf.rs").unwrap();
+            assert!(hub_pos < leaf_pos);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

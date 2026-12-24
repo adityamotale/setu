@@ -70,6 +70,7 @@ pub(crate) fn compute_file_centrality(files: &[FileImportInput<'_>]) -> HashMap<
 ///
 /// Test symbols are penalized by `0.25x`; non-test public symbols receive a `+0.15` boost. The
 /// result is clamped to `[0.0, 1.0]`.
+#[allow(dead_code)]
 pub(crate) fn score_symbol_centrality(file_centrality: f32, is_public: bool, is_test: bool) -> f32 {
     let base = file_centrality.clamp(0.0, 1.0);
     if is_test {

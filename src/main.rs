@@ -1,25 +1,22 @@
-//! CLI entry point for Setu's extraction pipeline.
+//! CLI entry point for Setu's extraction and query pipeline.
 //!
-//! Reads a repository root from `argv[1]`, walks indexable files, reads non-binary sources
-//! within `MAX_FILE_BYTES`, runs parallel tree-sitter extraction, and prints summary timing to
-//! `stderr`. stdout is reserved for the future MCP transport.
+//! Reads a repository root from `argv[1]`, opens a temporary `WorkspaceIndex`, runs `sync()`,
+//! executes smoke queries (`get_repo_map`, `search_symbols`, `search_anchored`), and prints
+//! summary timing to `stderr`. `stdout` is strictly reserved for the MCP JSON-RPC transport.
 
 mod error;
 mod extract;
 mod index;
 mod io;
+mod mcp;
 mod search;
 mod store;
 mod traits;
 mod types;
+mod workspace;
 
-use crate::search::{AnchorSearchQuery, RepoMapRequest, SearchEngine, SymbolSearchQuery};
-use crate::store::TurboStore;
-use crate::traits::StorageEngine;
-use crate::types::{
-    Anchor, AnchorId, AnchorOwner, FileId, FileIndexBatch, FileMeta, RawAnchorOwner, Symbol,
-    SymbolId,
-};
+use crate::search::{AnchorSearchQuery, RepoMapRequest, SymbolSearchQuery};
+use crate::workspace::WorkspaceIndex;
 
 fn main() {
     let Some(root_arg) = std::env::args_os().nth(1) else {
@@ -31,270 +28,99 @@ fn main() {
 
     let start = std::time::Instant::now();
     let root = std::path::PathBuf::from(root_arg);
-    let files = match io::walk_repo(&root) {
-        Ok(files) => files,
-        Err(err) => {
-            eprintln!("error: {err}");
-            std::process::exit(1);
-        }
-    };
-
-    let mut batch = Vec::with_capacity(files.len());
-    for file in &files {
-        match io::read_source_file(&file.abs_path, io::MAX_FILE_BYTES) {
-            Ok(Some(bytes)) => {
-                let lang = io::detect_language(&file.abs_path);
-                batch.push((lang, file.rel_path.clone(), bytes));
-            }
-            Ok(None) => {}
-            Err(err) => {
-                eprintln!("error reading {}: {err}", file.rel_path);
-                std::process::exit(1);
-            }
-        }
-    }
-
-    let file_count = batch.len();
-    let extracted = extract::extract_batch_parallel(&batch);
-
-    let mut next_file_id: u32 = 0;
-    let mut next_symbol_id: u32 = 0;
-    let mut next_anchor_id: u32 = 0;
-
-    let mut total_symbols: usize = 0;
-    let mut total_anchors: usize = 0;
-    let mut total_symbol_postings: usize = 0;
-    let mut total_trigrams: usize = 0;
-    let mut file_records: Vec<(FileId, String, Vec<String>, Vec<Symbol>)> =
-        Vec::with_capacity(extracted.len());
     let mut store_dir = std::env::temp_dir();
     store_dir.push(format!("setu_smoke_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&store_dir);
-    let mut store_batches: Vec<FileIndexBatch> = Vec::with_capacity(extracted.len());
 
-    for (item, result) in batch.iter().zip(extracted) {
-        match result {
-            Ok(file) => {
-                let file_id = FileId(next_file_id);
-                next_file_id = next_file_id.saturating_add(1);
+    match WorkspaceIndex::open(&root, &store_dir) {
+        Ok(mut ws) => match ws.sync() {
+            Ok(stats) => {
+                let map_t = std::time::Instant::now();
+                let (repo_map_files, repo_map_tokens) = match ws.get_repo_map(&RepoMapRequest {
+                    path_prefix: None,
+                    max_tokens: 1_500,
+                    include_tests: false,
+                }) {
+                    Ok(map) => (map.files_included, map.estimated_tokens),
+                    Err(err) => {
+                        eprintln!("repo_map error: {err}");
+                        (0, 0)
+                    }
+                };
+                let repo_map_us = map_t.elapsed().as_micros();
 
-                let mut symbols = Vec::with_capacity(file.symbols.len());
-                for raw in file.symbols {
-                    let id = SymbolId(next_symbol_id);
-                    next_symbol_id = next_symbol_id.saturating_add(1);
-                    symbols.push(Symbol {
-                        id,
-                        file_id,
-                        name: raw.name,
-                        qualified_name: raw.qualified_name,
-                        kind: raw.kind,
-                        start_line: raw.start_line,
-                        end_line: raw.end_line,
-                        start_byte: raw.start_byte,
-                        end_byte: raw.end_byte,
-                        signature: raw.signature,
-                        docstring: raw.docstring,
-                        is_test: raw.is_test,
-                        is_public: raw.is_public,
-                    });
+                let query_t = std::time::Instant::now();
+                let search_hits = match ws.search_symbols(&SymbolSearchQuery {
+                    query: &query_arg,
+                    limit: 10,
+                    kind: None,
+                    language: None,
+                    path_prefix: None,
+                    include_tests: true,
+                }) {
+                    Ok(hits) => hits,
+                    Err(err) => {
+                        eprintln!("search_symbols error: {err}");
+                        Vec::new()
+                    }
+                };
+                let query_us = query_t.elapsed().as_micros();
+
+                let anchor_t = std::time::Instant::now();
+                let anchor_hits = match ws.search_anchored(&AnchorSearchQuery {
+                    query: &query_arg,
+                    limit: 10,
+                    scope: None,
+                    path_prefix: None,
+                }) {
+                    Ok(hits) => hits,
+                    Err(err) => {
+                        eprintln!("search_anchored error: {err}");
+                        Vec::new()
+                    }
+                };
+                let anchor_query_us = anchor_t.elapsed().as_micros();
+
+                let elapsed_ms = start.elapsed().as_millis();
+                eprintln!(
+                    "sync: added={} updated={} removed={} unchanged={} sync_ms={} total_ms={elapsed_ms}",
+                    stats.added, stats.updated, stats.removed, stats.unchanged, stats.elapsed_ms
+                );
+                eprintln!(
+                    "repo_map: files_included={repo_map_files} estimated_tokens={repo_map_tokens} repo_map_us={repo_map_us}"
+                );
+                eprintln!(
+                    "search({query_arg}): {} hits in {query_us}us | anchors({query_arg}): {} hits in {anchor_query_us}us",
+                    search_hits.len(),
+                    anchor_hits.len()
+                );
+                for (idx, hit) in search_hits.iter().take(5).enumerate() {
+                    eprintln!(
+                        "  #{}: {} ({:?}, {:.2}) {}:L{}-{}",
+                        idx + 1,
+                        hit.name,
+                        hit.match_tier,
+                        hit.score,
+                        hit.file_path,
+                        hit.start_line,
+                        hit.end_line
+                    );
                 }
-
-                let mut anchors = Vec::with_capacity(file.anchors.len());
-                for raw in file.anchors {
-                    let id = AnchorId(next_anchor_id);
-                    next_anchor_id = next_anchor_id.saturating_add(1);
-                    let owner = match raw.owner {
-                        RawAnchorOwner::SymbolIndex(idx) => symbols
-                            .get(idx)
-                            .map(|s| AnchorOwner::Symbol(s.id))
-                            .unwrap_or_else(|| AnchorOwner::Structural(String::new())),
-                        RawAnchorOwner::Structural(tag) => AnchorOwner::Structural(tag),
-                    };
-                    anchors.push(Anchor {
-                        id,
-                        file_id,
-                        owner,
-                        scope: raw.scope,
-                        text: raw.text,
-                        line: raw.line,
-                    });
-                }
-
-                let (sym_postings, trigrams) = index::build_symbol_postings(&item.1, &symbols);
-                let anchor_postings = index::build_anchor_postings(&anchors);
-
-                total_symbols += symbols.len();
-                total_anchors += anchors.len();
-                total_symbol_postings += sym_postings.len();
-                total_trigrams += trigrams.len();
-
-                file_records.push((file_id, item.1.clone(), file.imports, symbols.clone()));
-                store_batches.push(FileIndexBatch {
-                    file: FileMeta {
-                        id: file_id,
-                        path: item.1.clone(),
-                        language: item.0,
-                        content_hash: io::hash_content(&item.2),
-                        modified_unix_secs: 0,
-                        size_bytes: item.2.len() as u64,
-                    },
-                    symbols,
-                    anchors,
-                    symbol_postings: sym_postings,
-                    trigram_postings: trigrams,
-                    anchor_postings,
-                });
             }
             Err(err) => {
-                eprintln!("extract error: {err}");
+                eprintln!("workspace sync error: {err}");
+                let _ = std::fs::remove_dir_all(&store_dir);
+                std::process::exit(1);
             }
-        }
-    }
-
-    let import_inputs: Vec<index::FileImportInput<'_>> = file_records
-        .iter()
-        .map(|(file_id, rel_path, imports, _)| index::FileImportInput {
-            file_id: *file_id,
-            rel_path,
-            imports,
-        })
-        .collect();
-    let centrality = index::compute_file_centrality(&import_inputs);
-
-    let mut top_file = "-";
-    let mut top_score = -1.0_f32;
-    for (file_id, rel_path, _, symbols) in &file_records {
-        let score = centrality.get(file_id).copied().unwrap_or(0.0);
-        for sym in symbols {
-            let _ = index::score_symbol_centrality(score, sym.is_public, sym.is_test);
-        }
-        if score > top_score {
-            top_score = score;
-            top_file = rel_path.as_str();
-        }
-    }
-
-    let extract_ms = start.elapsed().as_millis();
-    let mut open_ms = 0u128;
-    let mut bulk_ms = 0u128;
-    let mut flush_ms = 0u128;
-    let mut reindex_us = 0u128;
-    let mut query_us = 0u128;
-    let mut anchor_query_us = 0u128;
-    let mut repo_map_us = 0u128;
-    let mut repo_map_files = 0usize;
-    let mut repo_map_tokens = 0usize;
-    let mut search_hits = Vec::new();
-    let mut anchor_hits = Vec::new();
-
-    let sample_reindex = store_batches.first().cloned();
-    let open_t = std::time::Instant::now();
-    match TurboStore::open_with_estimate(&store_dir, files.len()) {
-        Ok(mut store) => {
-            open_ms = open_t.elapsed().as_millis();
-
-            let bulk_t = std::time::Instant::now();
-            if let Err(err) = store.bulk_index(store_batches) {
-                eprintln!("store bulk_index error: {err}");
-            }
-            bulk_ms = bulk_t.elapsed().as_millis();
-
-            let flush_t = std::time::Instant::now();
-            if let Err(err) = store.flush() {
-                eprintln!("store flush error: {err}");
-            }
-            flush_ms = flush_t.elapsed().as_millis();
-
-            if let Some(batch) = sample_reindex {
-                let reindex_t = std::time::Instant::now();
-                if let Err(err) = store.upsert_file_index(batch) {
-                    eprintln!("store reindex error: {err}");
-                }
-                reindex_us = reindex_t.elapsed().as_micros();
-            }
-
-            match SearchEngine::from_store_with_centrality(&store, centrality) {
-                Ok(engine) => {
-                    let map_t = std::time::Instant::now();
-                    if let Ok(map) = engine.get_repo_map(
-                        &store,
-                        &RepoMapRequest {
-                            path_prefix: None,
-                            max_tokens: 1_500,
-                            include_tests: false,
-                        },
-                    ) {
-                        repo_map_files = map.files_included;
-                        repo_map_tokens = map.estimated_tokens;
-                    }
-                    repo_map_us = map_t.elapsed().as_micros();
-
-                    let query_t = std::time::Instant::now();
-                    if let Ok(hits) = engine.search_symbols(
-                        &store,
-                        &SymbolSearchQuery {
-                            query: &query_arg,
-                            limit: 10,
-                            kind: None,
-                            language: None,
-                            path_prefix: None,
-                            include_tests: true,
-                        },
-                    ) {
-                        search_hits = hits;
-                    }
-                    query_us = query_t.elapsed().as_micros();
-
-                    let anchor_t = std::time::Instant::now();
-                    if let Ok(hits) = engine.search_anchored(
-                        &store,
-                        &AnchorSearchQuery {
-                            query: &query_arg,
-                            limit: 10,
-                            scope: None,
-                            path_prefix: None,
-                        },
-                    ) {
-                        anchor_hits = hits;
-                    }
-                    anchor_query_us = anchor_t.elapsed().as_micros();
-                }
-                Err(err) => {
-                    eprintln!("search engine init error: {err}");
-                }
-            }
-        }
+        },
         Err(err) => {
-            eprintln!("store open error: {err}");
+            eprintln!("workspace open error: {err}");
+            let _ = std::fs::remove_dir_all(&store_dir);
+            std::process::exit(1);
         }
     }
-    let _ = std::fs::remove_dir_all(&store_dir);
 
-    let elapsed_ms = start.elapsed().as_millis();
-    eprintln!(
-        "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} elapsed_ms={elapsed_ms}"
-    );
-    eprintln!(
-        "phases: extract_ms={extract_ms} open_ms={open_ms} bulk_ms={bulk_ms} flush_ms={flush_ms} reindex_us={reindex_us} repo_map_us={repo_map_us} query_us={query_us} anchor_query_us={anchor_query_us}"
-    );
-    eprintln!("repo_map: files_included={repo_map_files} estimated_tokens={repo_map_tokens}");
-    eprintln!(
-        "search({query_arg}): {} hits in {query_us}us | anchors({query_arg}): {} hits in {anchor_query_us}us",
-        search_hits.len(),
-        anchor_hits.len()
-    );
-    for (idx, hit) in search_hits.iter().take(5).enumerate() {
-        eprintln!(
-            "  #{}: {} ({:?}, {:.2}) {}:L{}-{}",
-            idx + 1,
-            hit.name,
-            hit.match_tier,
-            hit.score,
-            hit.file_path,
-            hit.start_line,
-            hit.end_line
-        );
-    }
+    let _ = std::fs::remove_dir_all(&store_dir);
 }
 
 #[cfg(test)]

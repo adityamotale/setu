@@ -811,6 +811,41 @@ pub(crate) fn decode_edges(mut bytes: &[u8]) -> Result<Vec<GraphEdge>> {
     Ok(out)
 }
 
+/// Encodes file centrality scores at 8 packed bytes per entry (`u32` LE id + `f32` LE score).
+pub(crate) fn encode_centrality(scores: &[(FileId, f32)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(scores.len() * 8);
+    for &(file_id, score) in scores {
+        put_u32(&mut out, file_id.0);
+        out.extend_from_slice(&score.to_le_bytes());
+    }
+    out
+}
+
+/// Decodes packed file centrality scores encoded by `encode_centrality`.
+pub(crate) fn decode_centrality(mut bytes: &[u8]) -> Result<Vec<(FileId, f32)>> {
+    if !bytes.len().is_multiple_of(8) {
+        return Err(storage_err(format!(
+            "truncated centrality buffer: {} bytes is not a multiple of 8",
+            bytes.len()
+        )));
+    }
+    let count = bytes.len() / 8;
+    let cur = &mut bytes;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let file_id = FileId(take_u32(cur)?);
+        let (score_bytes, rest) = cur
+            .split_at_checked(4)
+            .ok_or_else(|| storage_err("truncated buffer reading centrality score"))?;
+        *cur = rest;
+        let arr: [u8; 4] = score_bytes
+            .try_into()
+            .map_err(|_| storage_err("invalid f32 slice length"))?;
+        out.push((file_id, f32::from_le_bytes(arr)));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1026,5 +1061,18 @@ mod tests {
             assert_eq!(language_to_u8(lang), idx as u8);
             assert_eq!(language_from_u8(idx as u8).unwrap(), lang);
         }
+    }
+
+    #[test]
+    fn roundtrip_centrality_and_rejects_truncated() {
+        let scores = vec![(FileId(1), 0.75_f32), (FileId(42), 0.125_f32)];
+        let bytes = encode_centrality(&scores);
+        assert_eq!(bytes.len(), 16);
+        assert_eq!(decode_centrality(&bytes).unwrap(), scores);
+        assert!(decode_centrality(&[]).unwrap().is_empty());
+        assert!(matches!(
+            decode_centrality(&[1, 2, 3, 4, 5]),
+            Err(SetuError::Storage(_))
+        ));
     }
 }

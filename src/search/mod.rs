@@ -32,10 +32,10 @@ pub(crate) struct SearchEngine {
 }
 
 impl SearchEngine {
-    /// Builds a `SearchEngine` from `store` with empty centrality scores.
-    #[allow(dead_code)]
+    /// Builds a `SearchEngine` from `store`, loading persisted file centrality scores.
     pub(crate) fn from_store<S: StorageEngine>(store: &S) -> Result<Self> {
-        Self::from_store_with_centrality(store, HashMap::new())
+        let centrality: HashMap<FileId, f32> = store.get_centrality()?.into_iter().collect();
+        Self::from_store_with_centrality(store, centrality)
     }
 
     /// Builds a `SearchEngine` from `store`, seeding file centrality weights from `centrality`.
@@ -87,7 +87,6 @@ impl SearchEngine {
 
     /// Incrementally updates the in-RAM prefix index and cached file metadata for a single
     /// re-indexed file.
-    #[allow(dead_code)]
     pub(crate) fn update_file_symbols(
         &mut self,
         file: FileMeta,
@@ -97,6 +96,14 @@ impl SearchEngine {
         self.prefix_index
             .upsert_file_symbols(old_symbol_ids, new_symbols);
         self.files.insert(file.id, file);
+    }
+
+    /// Incrementally removes a deleted file and its symbols from the in-RAM prefix index and
+    /// cached metadata/centrality maps.
+    pub(crate) fn remove_file(&mut self, file_id: FileId, old_symbol_ids: &[SymbolId]) {
+        self.prefix_index.upsert_file_symbols(old_symbol_ids, &[]);
+        self.files.remove(&file_id);
+        self.file_centrality.remove(&file_id);
     }
 
     /// Returns a reference to the underlying in-RAM prefix index.

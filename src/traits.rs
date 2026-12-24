@@ -37,5 +37,7 @@ pub(crate) trait StorageEngine {
     fn put_edges(&mut self, from: SymbolId, edges: &[GraphEdge]) -> Result<()>;
     fn get_outgoing_edges(&self, id: SymbolId) -> Result<Vec<GraphEdge>>;
     fn get_incoming_edges(&self, id: SymbolId) -> Result<Vec<GraphEdge>>;
+    fn put_centrality(&mut self, scores: &[(FileId, f32)]) -> Result<()>;
+    fn get_centrality(&self) -> Result<Vec<(FileId, f32)>>;
     fn flush(&mut self) -> Result<()>;
 }
