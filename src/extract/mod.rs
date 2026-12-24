@@ -3,20 +3,25 @@
 //! Supported languages route to their extractor; unsupported `Language` variants return an
 //! empty `ExtractedFile` without error. `extract_batch_parallel` preserves input ordering.
 
+mod c_cpp;
 mod common;
 mod config;
+mod dart;
+mod go;
 mod html;
 mod js_ts;
 mod markdown;
 mod python;
 mod rust;
 mod sql;
+mod structured;
+mod svelte_vue;
 
 use crate::error::{Result, SetuError};
 use crate::traits::LanguageExtractor;
 use crate::types::{ExtractedFile, Language};
 
-/// Extracts a single file using the language-specific tree-sitter extractor, if available.
+/// Extracts a single file using the language-specific extractor, if available.
 pub(crate) fn extract_file(language: Language, path: &str, source: &[u8]) -> Result<ExtractedFile> {
     match language {
         Language::Rust => rust::RustExtractor.extract(path, source),
@@ -30,11 +35,40 @@ pub(crate) fn extract_file(language: Language, path: &str, source: &[u8]) -> Res
         Language::Yaml => config::YamlExtractor.extract(path, source),
         Language::Json => config::JsonExtractor.extract(path, source),
         Language::Sql => sql::SqlExtractor.extract(path, source),
+        Language::Go => go::GoExtractor.extract(path, source),
+        Language::C => c_cpp::CExtractor.extract(path, source),
+        Language::Cpp => c_cpp::CppExtractor.extract(path, source),
+        Language::Dart => dart::DartExtractor.extract(path, source),
+        Language::Svelte => svelte_vue::SvelteVueExtractor {
+            lang: Language::Svelte,
+        }
+        .extract(path, source),
+        Language::Vue => svelte_vue::SvelteVueExtractor {
+            lang: Language::Vue,
+        }
+        .extract(path, source),
+        Language::Shell => structured::ShellExtractor.extract(path, source),
+        Language::Proto => structured::ProtoExtractor.extract(path, source),
+        Language::Makefile => structured::MakefileExtractor.extract(path, source),
         _ => Ok(ExtractedFile {
             symbols: Vec::new(),
             anchors: Vec::new(),
             imports: Vec::new(),
         }),
+    }
+}
+
+fn extract_file_with_parser(
+    parser: &mut tree_sitter::Parser,
+    language: Language,
+    path: &str,
+    source: &[u8],
+) -> Result<ExtractedFile> {
+    match language {
+        Language::Go => go::GoExtractor.extract_with_parser(parser, path, source),
+        Language::C => c_cpp::CExtractor.extract_with_parser(parser, path, source),
+        Language::Cpp => c_cpp::CppExtractor.extract_with_parser(parser, path, source),
+        other => extract_file(other, path, source),
     }
 }
 
@@ -62,9 +96,12 @@ pub(crate) fn extract_batch_parallel(
             .copied()
             .map(|chunk| {
                 scope.spawn(move || {
+                    let mut parser = tree_sitter::Parser::new();
                     chunk
                         .iter()
-                        .map(|(lang, path, src)| extract_file(*lang, path, src))
+                        .map(|(lang, path, src)| {
+                            extract_file_with_parser(&mut parser, *lang, path, src)
+                        })
                         .collect::<Vec<_>>()
                 })
             })

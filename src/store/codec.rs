@@ -995,4 +995,36 @@ mod tests {
         *bad_edge.last_mut().unwrap() = 0xaa;
         assert!(decode_edges(&bad_edge).is_err());
     }
+
+    #[test]
+    fn roundtrip_all_language_variants() {
+        let variants = [
+            Language::Rust,
+            Language::Python,
+            Language::JavaScript,
+            Language::TypeScript,
+            Language::Html,
+            Language::Css,
+            Language::Dart,
+            Language::Yaml,
+            Language::Toml,
+            Language::Json,
+            Language::Sql,
+            Language::Markdown,
+            Language::Go,
+            Language::Env,
+            Language::Shell,
+            Language::Svelte,
+            Language::Vue,
+            Language::Proto,
+            Language::C,
+            Language::Cpp,
+            Language::Makefile,
+            Language::Unknown,
+        ];
+        for (idx, &lang) in variants.iter().enumerate() {
+            assert_eq!(language_to_u8(lang), idx as u8);
+            assert_eq!(language_from_u8(idx as u8).unwrap(), lang);
+        }
+    }
 }
