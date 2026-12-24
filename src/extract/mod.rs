@@ -4,10 +4,13 @@
 //! empty `ExtractedFile` without error. `extract_batch_parallel` preserves input ordering.
 
 mod common;
+mod config;
 mod html;
 mod js_ts;
+mod markdown;
 mod python;
 mod rust;
+mod sql;
 
 use crate::error::{Result, SetuError};
 use crate::traits::LanguageExtractor;
@@ -21,6 +24,12 @@ pub(crate) fn extract_file(language: Language, path: &str, source: &[u8]) -> Res
         Language::JavaScript => js_ts::JsExtractor.extract(path, source),
         Language::TypeScript => js_ts::TsExtractor.extract(path, source),
         Language::Html => html::HtmlExtractor.extract(path, source),
+        Language::Markdown => markdown::MarkdownExtractor.extract(path, source),
+        Language::Env => config::EnvExtractor.extract(path, source),
+        Language::Toml => config::TomlExtractor.extract(path, source),
+        Language::Yaml => config::YamlExtractor.extract(path, source),
+        Language::Json => config::JsonExtractor.extract(path, source),
+        Language::Sql => sql::SqlExtractor.extract(path, source),
         _ => Ok(ExtractedFile {
             symbols: Vec::new(),
             anchors: Vec::new(),

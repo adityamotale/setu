@@ -24,6 +24,16 @@ const SKIPPED_DIRS: &[&str] = &[
     ".venv",
 ];
 
+const SKIPPED_FILES: &[&str] = &[
+    "Cargo.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "composer.lock",
+    "poetry.lock",
+    "bun.lock",
+];
+
 /// Metadata for a single indexable file discovered by `walk_repo`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DiscoveredFile {
@@ -36,6 +46,10 @@ pub(crate) struct DiscoveredFile {
 
 fn is_skipped_dir(name: &str) -> bool {
     SKIPPED_DIRS.contains(&name)
+}
+
+fn is_skipped_file(name: &str) -> bool {
+    SKIPPED_FILES.contains(&name)
 }
 
 /// Walks `root`, skipping ignored, hidden, unknown-language, and oversized files.
@@ -78,6 +92,11 @@ pub(crate) fn walk_repo(root: &Path) -> Result<Vec<DiscoveredFile>> {
             Err(_) => continue,
         };
         if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        if let Some(name) = entry.file_name().to_str()
+            && is_skipped_file(name)
+        {
             continue;
         }
 
@@ -178,6 +197,26 @@ mod tests {
             walk_repo(&file),
             Err(crate::error::SetuError::InvalidInput(_))
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn walk_repo_skips_generated_lockfiles() {
+        let dir = unique_temp_dir("lockfiles");
+        fs::write(dir.join("package-lock.json"), "{}\n").unwrap();
+        fs::write(dir.join("pnpm-lock.yaml"), "lockfileVersion: 9\n").unwrap();
+        fs::write(dir.join("yarn.lock"), "# yarn lockfile\n").unwrap();
+        fs::write(dir.join("composer.lock"), "{}\n").unwrap();
+        fs::write(dir.join("poetry.lock"), "[[package]]\n").unwrap();
+        fs::write(dir.join("bun.lock"), "{}\n").unwrap();
+        fs::write(dir.join("Cargo.lock"), "version = 4\n").unwrap();
+        fs::write(dir.join("package.json"), "{\"name\":\"app\"}\n").unwrap();
+        fs::write(dir.join("config.yaml"), "port: 8080\n").unwrap();
+
+        let files = walk_repo(&dir).unwrap();
+        let rels: Vec<&str> = files.iter().map(|f| f.rel_path.as_str()).collect();
+        assert_eq!(rels, vec!["config.yaml", "package.json"]);
 
         let _ = fs::remove_dir_all(&dir);
     }
