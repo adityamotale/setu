@@ -179,7 +179,7 @@ fn main() {
 
     let sample_reindex = store_batches.first().cloned();
     let open_t = std::time::Instant::now();
-    match TurboStore::open(&store_dir) {
+    match TurboStore::open_with_estimate(&store_dir, files.len()) {
         Ok(mut store) => {
             open_ms = open_t.elapsed().as_millis();
 

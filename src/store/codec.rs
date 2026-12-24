@@ -258,27 +258,23 @@ fn edge_kind_from_u8(v: u8) -> Result<EdgeKind> {
 }
 
 /// Encodes a `FileMeta` record into little-endian bytes.
-pub(crate) fn encode_file_meta(meta: &FileMeta) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(33 + meta.path.len());
-    put_u32(&mut out, meta.id.0);
-    put_str(&mut out, &meta.path)?;
-    put_u8(&mut out, language_to_u8(meta.language));
-    put_u64(&mut out, meta.content_hash);
-    put_u64(&mut out, meta.modified_unix_secs);
-    put_u64(&mut out, meta.size_bytes);
-    Ok(out)
+fn write_file_meta(out: &mut Vec<u8>, meta: &FileMeta) -> Result<()> {
+    put_u32(out, meta.id.0);
+    put_str(out, &meta.path)?;
+    put_u8(out, language_to_u8(meta.language));
+    put_u64(out, meta.content_hash);
+    put_u64(out, meta.modified_unix_secs);
+    put_u64(out, meta.size_bytes);
+    Ok(())
 }
 
-/// Decodes a `FileMeta` record, rejecting truncated buffers or unknown discriminants.
-pub(crate) fn decode_file_meta(mut bytes: &[u8]) -> Result<FileMeta> {
-    let cur = &mut bytes;
+fn read_file_meta(cur: &mut &[u8]) -> Result<FileMeta> {
     let id = FileId(take_u32(cur)?);
     let path = take_str(cur)?;
     let language = language_from_u8(take_u8(cur)?)?;
     let content_hash = take_u64(cur)?;
     let modified_unix_secs = take_u64(cur)?;
     let size_bytes = take_u64(cur)?;
-    ensure_eof(cur)?;
     Ok(FileMeta {
         id,
         path,
@@ -289,125 +285,17 @@ pub(crate) fn decode_file_meta(mut bytes: &[u8]) -> Result<FileMeta> {
     })
 }
 
-/// Encodes a `Symbol` record into little-endian bytes.
-pub(crate) fn encode_symbol(sym: &Symbol) -> Result<Vec<u8>> {
-    let cap =
-        43 + sym.name.len() + sym.qualified_name.len() + sym.signature.len() + sym.docstring.len();
-    let mut out = Vec::with_capacity(cap);
-    put_u32(&mut out, sym.id.0);
-    put_u32(&mut out, sym.file_id.0);
-    put_str(&mut out, &sym.name)?;
-    put_str(&mut out, &sym.qualified_name)?;
-    put_u8(&mut out, symbol_kind_to_u8(sym.kind));
-    put_u32(&mut out, sym.start_line);
-    put_u32(&mut out, sym.end_line);
-    put_u32(&mut out, sym.start_byte);
-    put_u32(&mut out, sym.end_byte);
-    put_str(&mut out, &sym.signature)?;
-    put_str(&mut out, &sym.docstring)?;
-    put_bool(&mut out, sym.is_test);
-    put_bool(&mut out, sym.is_public);
-    Ok(out)
-}
-
-/// Decodes a `Symbol` record.
-pub(crate) fn decode_symbol(mut bytes: &[u8]) -> Result<Symbol> {
-    let cur = &mut bytes;
-    let id = SymbolId(take_u32(cur)?);
-    let file_id = FileId(take_u32(cur)?);
-    let name = take_str(cur)?;
-    let qualified_name = take_str(cur)?;
-    let kind = symbol_kind_from_u8(take_u8(cur)?)?;
-    let start_line = take_u32(cur)?;
-    let end_line = take_u32(cur)?;
-    let start_byte = take_u32(cur)?;
-    let end_byte = take_u32(cur)?;
-    let signature = take_str(cur)?;
-    let docstring = take_str(cur)?;
-    let is_test = take_bool(cur)?;
-    let is_public = take_bool(cur)?;
-    ensure_eof(cur)?;
-    Ok(Symbol {
-        id,
-        file_id,
-        name,
-        qualified_name,
-        kind,
-        start_line,
-        end_line,
-        start_byte,
-        end_byte,
-        signature,
-        docstring,
-        is_test,
-        is_public,
-    })
-}
-
-/// Encodes an `Anchor` record into little-endian bytes.
-pub(crate) fn encode_anchor(anchor: &Anchor) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(24 + anchor.text.len());
-    put_u32(&mut out, anchor.id.0);
-    put_u32(&mut out, anchor.file_id.0);
-    match &anchor.owner {
-        AnchorOwner::Symbol(sym_id) => {
-            put_u8(&mut out, 0);
-            put_u32(&mut out, sym_id.0);
-        }
-        AnchorOwner::Structural(tag) => {
-            put_u8(&mut out, 1);
-            put_str(&mut out, tag)?;
-        }
-    }
-    put_u8(&mut out, anchor_scope_to_u8(anchor.scope));
-    put_str(&mut out, &anchor.text)?;
-    put_u32(&mut out, anchor.line);
-    Ok(out)
-}
-
-/// Decodes an `Anchor` record.
-pub(crate) fn decode_anchor(mut bytes: &[u8]) -> Result<Anchor> {
-    let cur = &mut bytes;
-    let id = AnchorId(take_u32(cur)?);
-    let file_id = FileId(take_u32(cur)?);
-    let owner = match take_u8(cur)? {
-        0 => AnchorOwner::Symbol(SymbolId(take_u32(cur)?)),
-        1 => AnchorOwner::Structural(take_str(cur)?),
-        other => {
-            return Err(storage_err(format!(
-                "unknown AnchorOwner discriminant: {other}"
-            )));
-        }
-    };
-    let scope = anchor_scope_from_u8(take_u8(cur)?)?;
-    let text = take_str(cur)?;
-    let line = take_u32(cur)?;
-    ensure_eof(cur)?;
-    Ok(Anchor {
-        id,
-        file_id,
-        owner,
-        scope,
-        text,
-        line,
-    })
-}
-
-/// Encodes a slice of `u32` IDs with a `u32` length prefix.
-pub(crate) fn encode_u32_vec(values: &[u32]) -> Result<Vec<u8>> {
+fn write_u32_vec(out: &mut Vec<u8>, values: &[u32]) -> Result<()> {
     let count =
         u32::try_from(values.len()).map_err(|_| storage_err("u32 vec length exceeds u32::MAX"))?;
-    let mut out = Vec::with_capacity(4 + values.len() * 4);
-    put_u32(&mut out, count);
+    put_u32(out, count);
     for &v in values {
-        put_u32(&mut out, v);
+        put_u32(out, v);
     }
-    Ok(out)
+    Ok(())
 }
 
-/// Decodes a `Vec<u32>` encoded by `encode_u32_vec`.
-pub(crate) fn decode_u32_vec(mut bytes: &[u8]) -> Result<Vec<u32>> {
-    let cur = &mut bytes;
+fn read_u32_vec(cur: &mut &[u8]) -> Result<Vec<u32>> {
     let count = usize::try_from(take_u32(cur)?)
         .map_err(|_| storage_err("u32 vec count overflows usize"))?;
     let needed = count
@@ -420,50 +308,40 @@ pub(crate) fn decode_u32_vec(mut bytes: &[u8]) -> Result<Vec<u32>> {
     for _ in 0..count {
         out.push(take_u32(cur)?);
     }
-    ensure_eof(cur)?;
     Ok(out)
 }
 
-/// Encodes a slice of strings with a `u32` count prefix.
-pub(crate) fn encode_string_vec(values: &[String]) -> Result<Vec<u8>> {
+fn write_string_vec(out: &mut Vec<u8>, values: &[String]) -> Result<()> {
     let count = u32::try_from(values.len())
         .map_err(|_| storage_err("string vec length exceeds u32::MAX"))?;
-    let mut out = Vec::with_capacity(4 + values.len() * 8);
-    put_u32(&mut out, count);
+    put_u32(out, count);
     for s in values {
-        put_str(&mut out, s)?;
+        put_str(out, s)?;
     }
-    Ok(out)
+    Ok(())
 }
 
-/// Decodes a `Vec<String>` encoded by `encode_string_vec`.
-pub(crate) fn decode_string_vec(mut bytes: &[u8]) -> Result<Vec<String>> {
-    let cur = &mut bytes;
+fn read_string_vec(cur: &mut &[u8]) -> Result<Vec<String>> {
     let count = usize::try_from(take_u32(cur)?)
         .map_err(|_| storage_err("string vec count overflows usize"))?;
     let mut out = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
         out.push(take_str(cur)?);
     }
-    ensure_eof(cur)?;
     Ok(out)
 }
 
-/// Encodes a slice of 3-byte trigrams with a `u32` count prefix.
-pub(crate) fn encode_trigram_vec(values: &[[u8; 3]]) -> Result<Vec<u8>> {
+fn write_trigram_vec(out: &mut Vec<u8>, values: &[[u8; 3]]) -> Result<()> {
     let count = u32::try_from(values.len())
         .map_err(|_| storage_err("trigram vec length exceeds u32::MAX"))?;
-    let mut out = Vec::with_capacity(4 + values.len() * 3);
-    put_u32(&mut out, count);
+    put_u32(out, count);
     for tri in values {
         out.extend_from_slice(tri);
     }
-    Ok(out)
+    Ok(())
 }
 
-/// Decodes a `Vec<[u8; 3]>` encoded by `encode_trigram_vec`.
-pub(crate) fn decode_trigram_vec(mut bytes: &[u8]) -> Result<Vec<[u8; 3]>> {
-    let cur = &mut bytes;
+fn read_trigram_vec(cur: &mut &[u8]) -> Result<Vec<[u8; 3]>> {
     let count = usize::try_from(take_u32(cur)?)
         .map_err(|_| storage_err("trigram vec count overflows usize"))?;
     let needed = count
@@ -483,6 +361,311 @@ pub(crate) fn decode_trigram_vec(mut bytes: &[u8]) -> Result<Vec<[u8; 3]>> {
             .map_err(|_| storage_err("invalid trigram length"))?;
         out.push(arr);
     }
+    Ok(out)
+}
+
+/// Packed per-file metadata and forward invalidation lists stored under `f:<u32_be>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FileRecord {
+    pub(crate) meta: FileMeta,
+    pub(crate) sym_ids: Vec<u32>,
+    pub(crate) anc_ids: Vec<u32>,
+    pub(crate) sym_tokens: Vec<String>,
+    pub(crate) trigrams: Vec<[u8; 3]>,
+    pub(crate) anc_tokens: Vec<String>,
+}
+
+/// Encodes a `FileRecord` with `FileMeta` first so metadata-only callers can decode the prefix.
+pub(crate) fn encode_file_record(rec: &FileRecord) -> Result<Vec<u8>> {
+    let cap = 53
+        + rec.meta.path.len()
+        + rec.sym_ids.len() * 4
+        + rec.anc_ids.len() * 4
+        + rec.sym_tokens.len() * 8
+        + rec.trigrams.len() * 3
+        + rec.anc_tokens.len() * 8;
+    let mut out = Vec::with_capacity(cap);
+    write_file_meta(&mut out, &rec.meta)?;
+    write_u32_vec(&mut out, &rec.sym_ids)?;
+    write_u32_vec(&mut out, &rec.anc_ids)?;
+    write_string_vec(&mut out, &rec.sym_tokens)?;
+    write_trigram_vec(&mut out, &rec.trigrams)?;
+    write_string_vec(&mut out, &rec.anc_tokens)?;
+    Ok(out)
+}
+
+/// Decodes a full `FileRecord` encoded by `encode_file_record`.
+pub(crate) fn decode_file_record(mut bytes: &[u8]) -> Result<FileRecord> {
+    let cur = &mut bytes;
+    let meta = read_file_meta(cur)?;
+    let sym_ids = read_u32_vec(cur)?;
+    let anc_ids = read_u32_vec(cur)?;
+    let sym_tokens = read_string_vec(cur)?;
+    let trigrams = read_trigram_vec(cur)?;
+    let anc_tokens = read_string_vec(cur)?;
+    ensure_eof(cur)?;
+    Ok(FileRecord {
+        meta,
+        sym_ids,
+        anc_ids,
+        sym_tokens,
+        trigrams,
+        anc_tokens,
+    })
+}
+
+/// Decodes only the leading `FileMeta` from a packed `FileRecord` buffer.
+pub(crate) fn decode_file_meta_prefix(mut bytes: &[u8]) -> Result<FileMeta> {
+    read_file_meta(&mut bytes)
+}
+
+/// Decodes only `sym_ids` from a packed `FileRecord` buffer without decoding trailing token lists.
+pub(crate) fn decode_file_sym_ids(mut bytes: &[u8]) -> Result<Vec<u32>> {
+    let cur = &mut bytes;
+    let _ = read_file_meta(cur)?;
+    read_u32_vec(cur)
+}
+
+/// Encodes a `FileMeta` record into little-endian bytes.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn encode_file_meta(meta: &FileMeta) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(33 + meta.path.len());
+    write_file_meta(&mut out, meta)?;
+    Ok(out)
+}
+
+/// Decodes a `FileMeta` record, rejecting truncated buffers or unknown discriminants.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn decode_file_meta(mut bytes: &[u8]) -> Result<FileMeta> {
+    let cur = &mut bytes;
+    let meta = read_file_meta(cur)?;
+    ensure_eof(cur)?;
+    Ok(meta)
+}
+
+fn write_symbol(out: &mut Vec<u8>, sym: &Symbol) -> Result<()> {
+    put_u32(out, sym.id.0);
+    put_u32(out, sym.file_id.0);
+    put_str(out, &sym.name)?;
+    put_str(out, &sym.qualified_name)?;
+    put_u8(out, symbol_kind_to_u8(sym.kind));
+    put_u32(out, sym.start_line);
+    put_u32(out, sym.end_line);
+    put_u32(out, sym.start_byte);
+    put_u32(out, sym.end_byte);
+    put_str(out, &sym.signature)?;
+    put_str(out, &sym.docstring)?;
+    put_bool(out, sym.is_test);
+    put_bool(out, sym.is_public);
+    Ok(())
+}
+
+fn read_symbol(cur: &mut &[u8]) -> Result<Symbol> {
+    let id = SymbolId(take_u32(cur)?);
+    let file_id = FileId(take_u32(cur)?);
+    let name = take_str(cur)?;
+    let qualified_name = take_str(cur)?;
+    let kind = symbol_kind_from_u8(take_u8(cur)?)?;
+    let start_line = take_u32(cur)?;
+    let end_line = take_u32(cur)?;
+    let start_byte = take_u32(cur)?;
+    let end_byte = take_u32(cur)?;
+    let signature = take_str(cur)?;
+    let docstring = take_str(cur)?;
+    let is_test = take_bool(cur)?;
+    let is_public = take_bool(cur)?;
+    Ok(Symbol {
+        id,
+        file_id,
+        name,
+        qualified_name,
+        kind,
+        start_line,
+        end_line,
+        start_byte,
+        end_byte,
+        signature,
+        docstring,
+        is_test,
+        is_public,
+    })
+}
+
+/// Encodes a `Symbol` record into little-endian bytes.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn encode_symbol(sym: &Symbol) -> Result<Vec<u8>> {
+    let cap =
+        43 + sym.name.len() + sym.qualified_name.len() + sym.signature.len() + sym.docstring.len();
+    let mut out = Vec::with_capacity(cap);
+    write_symbol(&mut out, sym)?;
+    Ok(out)
+}
+
+/// Decodes a `Symbol` record.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn decode_symbol(mut bytes: &[u8]) -> Result<Symbol> {
+    let cur = &mut bytes;
+    let sym = read_symbol(cur)?;
+    ensure_eof(cur)?;
+    Ok(sym)
+}
+
+/// Encodes a bucket of `Symbol` records stored under `sb:<bucket_id>`.
+pub(crate) fn encode_symbol_bucket(symbols: &[Symbol]) -> Result<Vec<u8>> {
+    let count = u32::try_from(symbols.len())
+        .map_err(|_| storage_err("symbol bucket length exceeds u32::MAX"))?;
+    let mut out = Vec::with_capacity(4 + symbols.len() * 128);
+    put_u32(&mut out, count);
+    for sym in symbols {
+        write_symbol(&mut out, sym)?;
+    }
+    Ok(out)
+}
+
+/// Decodes a bucket of `Symbol` records encoded by `encode_symbol_bucket`.
+pub(crate) fn decode_symbol_bucket(mut bytes: &[u8]) -> Result<Vec<Symbol>> {
+    let cur = &mut bytes;
+    let count = usize::try_from(take_u32(cur)?)
+        .map_err(|_| storage_err("symbol bucket count overflows usize"))?;
+    let mut out = Vec::with_capacity(count.min(256));
+    for _ in 0..count {
+        out.push(read_symbol(cur)?);
+    }
+    ensure_eof(cur)?;
+    Ok(out)
+}
+
+fn write_anchor(out: &mut Vec<u8>, anchor: &Anchor) -> Result<()> {
+    put_u32(out, anchor.id.0);
+    put_u32(out, anchor.file_id.0);
+    match &anchor.owner {
+        AnchorOwner::Symbol(sym_id) => {
+            put_u8(out, 0);
+            put_u32(out, sym_id.0);
+        }
+        AnchorOwner::Structural(tag) => {
+            put_u8(out, 1);
+            put_str(out, tag)?;
+        }
+    }
+    put_u8(out, anchor_scope_to_u8(anchor.scope));
+    put_str(out, &anchor.text)?;
+    put_u32(out, anchor.line);
+    Ok(())
+}
+
+fn read_anchor(cur: &mut &[u8]) -> Result<Anchor> {
+    let id = AnchorId(take_u32(cur)?);
+    let file_id = FileId(take_u32(cur)?);
+    let owner = match take_u8(cur)? {
+        0 => AnchorOwner::Symbol(SymbolId(take_u32(cur)?)),
+        1 => AnchorOwner::Structural(take_str(cur)?),
+        other => {
+            return Err(storage_err(format!(
+                "unknown AnchorOwner discriminant: {other}"
+            )));
+        }
+    };
+    let scope = anchor_scope_from_u8(take_u8(cur)?)?;
+    let text = take_str(cur)?;
+    let line = take_u32(cur)?;
+    Ok(Anchor {
+        id,
+        file_id,
+        owner,
+        scope,
+        text,
+        line,
+    })
+}
+
+/// Encodes an `Anchor` record into little-endian bytes.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn encode_anchor(anchor: &Anchor) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(24 + anchor.text.len());
+    write_anchor(&mut out, anchor)?;
+    Ok(out)
+}
+
+/// Decodes an `Anchor` record.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn decode_anchor(mut bytes: &[u8]) -> Result<Anchor> {
+    let cur = &mut bytes;
+    let anchor = read_anchor(cur)?;
+    ensure_eof(cur)?;
+    Ok(anchor)
+}
+
+/// Encodes a bucket of `Anchor` records stored under `ab:<bucket_id>`.
+pub(crate) fn encode_anchor_bucket(anchors: &[Anchor]) -> Result<Vec<u8>> {
+    let count = u32::try_from(anchors.len())
+        .map_err(|_| storage_err("anchor bucket length exceeds u32::MAX"))?;
+    let mut out = Vec::with_capacity(4 + anchors.len() * 64);
+    put_u32(&mut out, count);
+    for anc in anchors {
+        write_anchor(&mut out, anc)?;
+    }
+    Ok(out)
+}
+
+/// Decodes a bucket of `Anchor` records encoded by `encode_anchor_bucket`.
+pub(crate) fn decode_anchor_bucket(mut bytes: &[u8]) -> Result<Vec<Anchor>> {
+    let cur = &mut bytes;
+    let count = usize::try_from(take_u32(cur)?)
+        .map_err(|_| storage_err("anchor bucket count overflows usize"))?;
+    let mut out = Vec::with_capacity(count.min(256));
+    for _ in 0..count {
+        out.push(read_anchor(cur)?);
+    }
+    ensure_eof(cur)?;
+    Ok(out)
+}
+
+/// Encodes a slice of `u32` IDs with a `u32` length prefix.
+pub(crate) fn encode_u32_vec(values: &[u32]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(4 + values.len() * 4);
+    write_u32_vec(&mut out, values)?;
+    Ok(out)
+}
+
+/// Decodes a `Vec<u32>` encoded by `encode_u32_vec`.
+pub(crate) fn decode_u32_vec(mut bytes: &[u8]) -> Result<Vec<u32>> {
+    let cur = &mut bytes;
+    let out = read_u32_vec(cur)?;
+    ensure_eof(cur)?;
+    Ok(out)
+}
+
+/// Encodes a slice of strings with a `u32` count prefix.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn encode_string_vec(values: &[String]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(4 + values.len() * 8);
+    write_string_vec(&mut out, values)?;
+    Ok(out)
+}
+
+/// Decodes a `Vec<String>` encoded by `encode_string_vec`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn decode_string_vec(mut bytes: &[u8]) -> Result<Vec<String>> {
+    let cur = &mut bytes;
+    let out = read_string_vec(cur)?;
+    ensure_eof(cur)?;
+    Ok(out)
+}
+
+/// Encodes a slice of 3-byte trigrams with a `u32` count prefix.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn encode_trigram_vec(values: &[[u8; 3]]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(4 + values.len() * 3);
+    write_trigram_vec(&mut out, values)?;
+    Ok(out)
+}
+
+/// Decodes a `Vec<[u8; 3]>` encoded by `encode_trigram_vec`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn decode_trigram_vec(mut bytes: &[u8]) -> Result<Vec<[u8; 3]>> {
+    let cur = &mut bytes;
+    let out = read_trigram_vec(cur)?;
     ensure_eof(cur)?;
     Ok(out)
 }
@@ -631,6 +814,29 @@ pub(crate) fn decode_edges(mut bytes: &[u8]) -> Result<Vec<GraphEdge>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roundtrip_file_record_and_prefix_decoders() {
+        let rec = FileRecord {
+            meta: FileMeta {
+                id: FileId(9),
+                path: "src/lib.rs".to_string(),
+                language: Language::Rust,
+                content_hash: 0x1234_5678,
+                modified_unix_secs: 1_700_000_000,
+                size_bytes: 512,
+            },
+            sym_ids: vec![1, 2, 3],
+            anc_ids: vec![10],
+            sym_tokens: vec!["alpha".to_string(), "beta".to_string()],
+            trigrams: vec![*b"alp", *b"bet"],
+            anc_tokens: vec!["heading".to_string()],
+        };
+        let encoded = encode_file_record(&rec).unwrap();
+        assert_eq!(decode_file_record(&encoded).unwrap(), rec);
+        assert_eq!(decode_file_meta_prefix(&encoded).unwrap(), rec.meta);
+        assert_eq!(decode_file_sym_ids(&encoded).unwrap(), rec.sym_ids);
+    }
 
     #[test]
     fn roundtrip_file_meta_and_unicode() {

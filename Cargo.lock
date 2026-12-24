@@ -369,9 +369,9 @@ checksum = "8eb73ad0e04ede98cf0232ffd04ce8da7aa87618589cb1fd52c6cfa521d2f53e"
 
 [[package]]
 name = "turbofox"
-version = "0.0.302"
+version = "0.0.303"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14d138035999b57650de77d46a259644054c714543cd6e8faf78efe58185cafd"
+checksum = "3f0fa977572083001ac69546098d14a9836827bff73b9393eefa1283356c3062"
 dependencies = [
  "frozen-core",
  "turbo_crc",
