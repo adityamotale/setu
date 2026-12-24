@@ -330,23 +330,31 @@ fn walk_anchors(
         "call_expression" => {
             if let Some(func) = node.child_by_field_name("function")
                 && let Some(args) = node.child_by_field_name("arguments")
-                && let Some(first) = args.named_child(0)
-                && first.kind() == "string_literal"
             {
-                let lit = strip_quotes(node_text(first, source));
-                let line = first.start_position().row as u32;
                 let func_text = node_text(func, source);
-                if func.kind() == "field_expression"
-                    && let Some(field) = func.child_by_field_name("field")
-                    && node_text(field, source) == "route"
-                    && lit.starts_with('/')
+                if let Some(first) = args.named_child(0)
+                    && first.kind() == "string_literal"
                 {
-                    push_anchor(anchors, owner_sym, AnchorScope::Route, lit, line);
-                } else if matches!(
-                    func_text,
-                    "env::var" | "std::env::var" | "env::var_os" | "std::env::var_os"
-                ) {
-                    push_anchor(anchors, owner_sym, AnchorScope::ConfigEnv, lit, line);
+                    let lit = strip_quotes(node_text(first, source));
+                    let line = first.start_position().row as u32;
+                    if func.kind() == "field_expression"
+                        && let Some(field) = func.child_by_field_name("field")
+                        && node_text(field, source) == "route"
+                        && lit.starts_with('/')
+                    {
+                        push_anchor(anchors, owner_sym, AnchorScope::Route, lit, line);
+                    } else if matches!(
+                        func_text,
+                        "env::var" | "std::env::var" | "env::var_os" | "std::env::var_os"
+                    ) {
+                        push_anchor(anchors, owner_sym, AnchorScope::ConfigEnv, lit, line);
+                    }
+                }
+                if is_error_constructor_path(func_text)
+                    && let Some((lit, line)) = first_error_arg_literal(args, source)
+                    && !lit.is_empty()
+                {
+                    push_anchor(anchors, owner_sym, AnchorScope::ErrorMsg, lit, line);
                 }
             }
         }
@@ -360,7 +368,7 @@ fn walk_anchors(
                     let line = tok_tree.start_position().row as u32;
                     if matches!(short, "env" | "option_env") {
                         push_anchor(anchors, owner_sym, AnchorScope::ConfigEnv, lit, line);
-                    } else if matches!(short, "bail" | "anyhow" | "panic") {
+                    } else if matches!(short, "bail" | "anyhow" | "panic" | "eprintln") {
                         push_anchor(anchors, owner_sym, AnchorScope::ErrorMsg, lit, line);
                     }
                 }
@@ -373,6 +381,46 @@ fn walk_anchors(
     for child in node.children(&mut cursor) {
         walk_anchors(child, source, owner_sym, anchors);
     }
+}
+
+fn is_error_constructor_path(func_text: &str) -> bool {
+    let trimmed = func_text.trim();
+    if trimmed == "Err" || trimmed.ends_with("::Err") {
+        return true;
+    }
+    let mut segs = trimmed.rsplit("::");
+    let Some(last) = segs.next() else {
+        return false;
+    };
+    if last.ends_with("Error") {
+        return true;
+    }
+    segs.next().is_some_and(|prev| prev.ends_with("Error"))
+}
+
+fn first_error_arg_literal<'a>(args: Node<'_>, source: &'a [u8]) -> Option<(&'a str, u32)> {
+    let mut cursor = args.walk();
+    for arg in args.named_children(&mut cursor) {
+        if arg.kind() == "string_literal" {
+            let lit = strip_quotes(node_text(arg, source));
+            if !lit.is_empty() {
+                return Some((lit, arg.start_position().row as u32));
+            }
+        } else if arg.kind() == "macro_invocation"
+            && let Some(mac) = arg.child_by_field_name("macro")
+        {
+            let mac_name = node_text(mac, source);
+            let short = mac_name.rsplit("::").next().unwrap_or(mac_name);
+            if short == "format"
+                && let Some(tok_tree) = arg.named_child(1)
+                && let Some(lit) = first_string_literal(node_text(tok_tree, source))
+                && !lit.is_empty()
+            {
+                return Some((lit, tok_tree.start_position().row as u32));
+            }
+        }
+    }
+    None
 }
 
 fn build_symbol(
@@ -821,5 +869,67 @@ pub fn mount_routes(router: Router) {
                 .iter()
                 .any(|a| a.text.contains("SELECT * FROM users"))
         );
+    }
+
+    #[test]
+    fn extracts_idiomatic_rust_error_paths_and_excludes_plain_prints() {
+        let src = r#"
+pub fn fail_paths(x: u32) -> Result<(), SetuError> {
+    let msg = "hello";
+    println!("normal stdout: {msg}");
+    let _formatted = format!("not an error: {x}");
+    eprintln!("stderr diagnostic failed");
+    if x == 0 {
+        return Err("invalid token");
+    }
+    if x == 1 {
+        return Err(format!("failed code: {x}"));
+    }
+    if x == 2 {
+        return Err(SetuError::Storage("corrupt index file"));
+    }
+    if x == 3 {
+        return Err(SetuError::InvalidInput(format!("bad input: {x}")));
+    }
+    let _io = std::io::Error::new(std::io::ErrorKind::Other, "socket closed");
+    Ok(())
+}
+"#;
+        let extracted = RustExtractor
+            .extract("src/errors.rs", src.as_bytes())
+            .expect("rust error extract");
+
+        let fn_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "fail_paths")
+            .expect("fail_paths");
+
+        let err_texts: Vec<&str> = extracted
+            .anchors
+            .iter()
+            .filter(|a| {
+                a.scope == AnchorScope::ErrorMsg && a.owner == RawAnchorOwner::SymbolIndex(fn_idx)
+            })
+            .map(|a| a.text.as_str())
+            .collect();
+
+        assert!(err_texts.contains(&"stderr diagnostic failed"));
+        assert!(err_texts.contains(&"invalid token"));
+        assert!(err_texts.contains(&"failed code: {x}"));
+        assert!(err_texts.contains(&"corrupt index file"));
+        assert!(err_texts.contains(&"bad input: {x}"));
+        assert!(err_texts.contains(&"socket closed"));
+        assert_eq!(
+            err_texts
+                .iter()
+                .filter(|&&t| t == "corrupt index file")
+                .count(),
+            1
+        );
+
+        assert!(!err_texts.iter().any(|t| t.contains("hello")));
+        assert!(!err_texts.iter().any(|t| t.contains("normal stdout")));
+        assert!(!err_texts.iter().any(|t| t.contains("not an error")));
     }
 }

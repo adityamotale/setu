@@ -17,7 +17,7 @@ pub(crate) fn tool_definitions() -> Value {
     json!([
         {
             "name": "get_repo_map",
-            "description": "Centrality-ranked AST skeleton of the repo within max_tokens.",
+            "description": "Centrality-ranked AST skeleton of the repo within max_tokens with 1-based line ranges ready for direct file reads. Use for cold orientation and module discovery before running rg/grep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -29,7 +29,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "search_symbols",
-            "description": "Tiered symbol search (exact -> prefix -> BM25F -> trigram) ranked by centrality.",
+            "description": "Tiered symbol search (exact -> prefix -> BM25F -> trigram) ranked by centrality with 1-based line ranges and [sym:N] IDs. Prefer over rg/grep for code definitions, methods, types, and signatures.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -45,7 +45,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "search_anchored",
-            "description": "AST-scoped search for UI text, routes, env vars, error messages, i18n, and docs.",
+            "description": "AST-scoped search for UI text, i18n, routes, config/env keys, error messages, and doc sections with 1-based lines and enclosing owner=. Prefer over rg/grep to locate non-symbol literals alongside their owning symbol or heading.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -317,16 +317,30 @@ fn handle_search_symbols(workspace: &WorkspaceIndex, args: &Value) -> Value {
                 } else {
                     sig.trim()
                 };
-                out.push_str(&format!(
-                    "[sym:{}] {}:{}-{} ({}, {}) {}",
-                    h.symbol_id.0,
-                    h.file_path,
-                    h.start_line,
-                    h.end_line,
-                    kind_label(h.kind),
-                    tier_label(h.match_tier),
-                    display
-                ));
+                if h.qualified_name != h.name {
+                    out.push_str(&format!(
+                        "[sym:{}] {}:{}-{} ({}, {}) {} | {}",
+                        h.symbol_id.0,
+                        h.file_path,
+                        h.start_line.saturating_add(1),
+                        h.end_line.saturating_add(1),
+                        kind_label(h.kind),
+                        tier_label(h.match_tier),
+                        h.qualified_name,
+                        display
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "[sym:{}] {}:{}-{} ({}, {}) {}",
+                        h.symbol_id.0,
+                        h.file_path,
+                        h.start_line.saturating_add(1),
+                        h.end_line.saturating_add(1),
+                        kind_label(h.kind),
+                        tier_label(h.match_tier),
+                        display
+                    ));
+                }
             }
             tool_ok(out)
         }
@@ -377,7 +391,11 @@ fn handle_search_anchored(workspace: &WorkspaceIndex, args: &Value) -> Value {
                         start_line,
                         end_line,
                         ..
-                    } => format!("{qualified_name}(L{start_line}-{end_line})"),
+                    } => format!(
+                        "{qualified_name}(L{}-{})",
+                        start_line.saturating_add(1),
+                        end_line.saturating_add(1)
+                    ),
                     ResolvedAnchorOwner::Structural(tag) => tag.clone(),
                 };
                 let text = h.text.replace('\n', " ");
@@ -385,7 +403,7 @@ fn handle_search_anchored(workspace: &WorkspaceIndex, args: &Value) -> Value {
                     "[{}] {}:{} owner={} \"{}\"",
                     scope_label(h.scope),
                     h.file_path,
-                    h.line,
+                    h.line.saturating_add(1),
                     owner,
                     text.trim()
                 ));

@@ -106,8 +106,8 @@ fn format_symbol_line(sym: &Symbol) -> String {
     let sig = collapse_signature(&sym.signature, &sym.name);
     format!(
         "  L{}-{} [{}] {}\n",
-        sym.start_line,
-        sym.end_line,
+        sym.start_line.saturating_add(1),
+        sym.end_line.saturating_add(1),
         kind_label(sym.kind),
         sig
     )

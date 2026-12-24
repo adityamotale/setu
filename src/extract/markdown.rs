@@ -160,7 +160,9 @@ impl LanguageExtractor for MarkdownExtractor {
                 RawAnchor {
                     owner: RawAnchorOwner::Structural(format!(
                         "{} [L{}-L{}]",
-                        sec.breadcrumb, sec.start_line, sec.end_line
+                        sec.breadcrumb,
+                        sec.start_line.saturating_add(1),
+                        sec.end_line.saturating_add(1)
                     )),
                     scope: AnchorScope::Docs,
                     text: p.text,
@@ -346,16 +348,16 @@ Uses TurboStore.
             }
         };
 
-        assert_eq!(find_owner("Architecture"), "Architecture [L0-L10]");
+        assert_eq!(find_owner("Architecture"), "Architecture [L1-L11]");
         assert_eq!(
             find_owner("Latency Budgets"),
-            "Architecture > Latency Budgets [L3-L8]"
+            "Architecture > Latency Budgets [L4-L9]"
         );
         assert_eq!(
             find_owner("Cold Start"),
-            "Architecture > Latency Budgets > Cold Start [L6-L8]"
+            "Architecture > Latency Budgets > Cold Start [L7-L9]"
         );
-        assert_eq!(find_owner("Storage"), "Architecture > Storage [L9-L10]");
+        assert_eq!(find_owner("Storage"), "Architecture > Storage [L10-L11]");
     }
 
     #[test]

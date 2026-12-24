@@ -93,6 +93,7 @@ pub(crate) fn search_anchored<S: StorageEngine>(
 
     let limit = req.limit.clamp(MIN_LIMIT, MAX_LIMIT);
     let query_lower = trimmed.to_lowercase();
+    let has_delimiter_cue = query_lower.contains('_') || query_lower.contains('.');
     let norm_prefix = req.path_prefix.map(normalize_path_prefix);
 
     let mut candidates: HashMap<AnchorId, AnchorCandidate> = HashMap::new();
@@ -137,10 +138,11 @@ pub(crate) fn search_anchored<S: StorageEngine>(
     let base_cap = (limit * 12).max(96);
     let max_hydrate = (base_cap * 4).min(ranked_ids.len());
     let mut hydrated_count = 0usize;
+    let mut raw_match_count = 0usize;
     let mut hits: Vec<AnchorHit> = Vec::with_capacity(limit);
     let mut symbol_cache: HashMap<SymbolId, Option<Symbol>> = HashMap::new();
 
-    while hydrated_count < max_hydrate && hits.len() < limit {
+    while hydrated_count < max_hydrate {
         let next_end = (hydrated_count + base_cap).min(max_hydrate);
         for &(anchor_id, bm25_score) in &ranked_ids[hydrated_count..next_end] {
             let Some(anchor) = store.get_anchor(anchor_id)? else {
@@ -163,11 +165,23 @@ pub(crate) fn search_anchored<S: StorageEngine>(
 
             let anchor_trimmed = anchor.text.trim();
             let anchor_lower = anchor_trimmed.to_lowercase();
+            let is_raw_match = anchor_lower.contains(&query_lower);
+            if is_raw_match {
+                raw_match_count += 1;
+            }
             let match_bonus =
                 if anchor_trimmed.eq_ignore_ascii_case(trimmed) || anchor_lower == query_lower {
-                    100.0_f32
-                } else if anchor_lower.contains(&query_lower) {
-                    40.0_f32
+                    if has_delimiter_cue {
+                        120.0_f32
+                    } else {
+                        100.0_f32
+                    }
+                } else if is_raw_match {
+                    if has_delimiter_cue {
+                        80.0_f32
+                    } else {
+                        40.0_f32
+                    }
                 } else {
                     0.0_f32
                 };
@@ -211,9 +225,15 @@ pub(crate) fn search_anchored<S: StorageEngine>(
             });
         }
         hydrated_count = next_end;
-        if hits.len() >= limit {
+        if (!has_delimiter_cue && hits.len() >= limit)
+            || (has_delimiter_cue && raw_match_count >= limit)
+        {
             break;
         }
+    }
+
+    if has_delimiter_cue && raw_match_count > 0 {
+        hits.retain(|h| h.text.trim().to_lowercase().contains(&query_lower));
     }
 
     hits.sort_unstable_by(|a, b| {
@@ -618,6 +638,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(capped.len(), 1);
+    }
+
+    #[test]
+    fn config_env_delimiter_cue_filters_token_only_false_positives() {
+        let (_g, store, files) = build_store(
+            "config_env_cue",
+            vec![
+                (
+                    make_file(0, "Cargo.toml", Language::Toml),
+                    Vec::new(),
+                    vec![Anchor {
+                        id: AnchorId(1),
+                        file_id: FileId(0),
+                        owner: AnchorOwner::Structural("package".to_string()),
+                        scope: AnchorScope::ConfigEnv,
+                        text: "package.name = setu".to_string(),
+                        line: 1,
+                    }],
+                ),
+                (
+                    make_file(1, "src/main.rs", Language::Rust),
+                    Vec::new(),
+                    vec![Anchor {
+                        id: AnchorId(2),
+                        file_id: FileId(1),
+                        owner: AnchorOwner::Structural("module".to_string()),
+                        scope: AnchorScope::ConfigEnv,
+                        text: "SETU_CACHE_DIR".to_string(),
+                        line: 10,
+                    }],
+                ),
+            ],
+        );
+
+        let hits = search_anchored(
+            &store,
+            &files,
+            &HashMap::new(),
+            &AnchorSearchQuery {
+                query: "SETU_",
+                limit: 10,
+                scope: Some(AnchorScope::ConfigEnv),
+                path_prefix: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].text, "SETU_CACHE_DIR");
     }
 
     #[test]

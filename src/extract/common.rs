@@ -94,12 +94,47 @@ pub(crate) fn extract_signature(node: Node<'_>, source: &[u8], body_delimiters: 
     };
 
     let scan_len = slice.len().min(MAX_SIGNATURE_SCAN_BYTES);
+    let scan = &slice[..scan_len];
     let mut cut = scan_len;
-    for (idx, &byte) in slice[..scan_len].iter().enumerate() {
-        if body_delimiters.contains(&byte) {
-            cut = idx;
-            break;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut in_string = false;
+    let mut i = 0usize;
+
+    while i < scan_len {
+        let byte = scan[i];
+        if in_string {
+            if byte == b'\\' {
+                i += 2;
+                continue;
+            }
+            if byte == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
         }
+        match byte {
+            b'"' => {
+                in_string = true;
+            }
+            b'\'' => {
+                if let Some(skip) = char_literal_len(&scan[i..]) {
+                    i += skip;
+                    continue;
+                }
+            }
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            _ if paren_depth == 0 && bracket_depth == 0 && body_delimiters.contains(&byte) => {
+                cut = i;
+                break;
+            }
+            _ => {}
+        }
+        i += 1;
     }
 
     let raw = std::str::from_utf8(slice.get(..cut).unwrap_or(&[])).unwrap_or("");
@@ -125,6 +160,35 @@ pub(crate) fn extract_signature(node: Node<'_>, source: &[u8], body_delimiters: 
     }
 
     normalized.trim_end().to_string()
+}
+
+/// Returns the byte length of a Rust/C-style char literal at the start of `bytes`,
+/// distinguishing `'x'` / `'\n'` / `'\u{7b}'` from Rust lifetimes like `'a`.
+fn char_literal_len(bytes: &[u8]) -> Option<usize> {
+    if bytes.first().copied() != Some(b'\'') || bytes.len() < 3 {
+        return None;
+    }
+    if bytes[1] == b'\\' {
+        let mut i = 2usize;
+        let max_len = bytes.len().min(12);
+        while i < max_len {
+            if bytes[i] == b'\'' {
+                return Some(i + 1);
+            }
+            i += 1;
+        }
+        return None;
+    }
+    if bytes[1] == b'\'' {
+        return None;
+    }
+    let ch = std::str::from_utf8(&bytes[1..]).ok()?.chars().next()?;
+    let close = 1 + ch.len_utf8();
+    if bytes.get(close).copied() == Some(b'\'') {
+        Some(close + 1)
+    } else {
+        None
+    }
 }
 
 pub(crate) fn path_is_test(path: &str) -> bool {
@@ -172,6 +236,38 @@ mod tests {
         let long_fn = long_tree.root_node().named_child(0).expect("long fn");
         let sig = super::extract_signature(long_fn, long_src.as_bytes(), b"{;");
         assert_eq!(sig.chars().count(), 200);
+    }
+
+    #[test]
+    fn extract_signature_preserves_array_types_generics_and_tuples() {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .expect("rust lang");
+
+        let cases = [
+            (
+                "fn get_trigram_postings(&self, trigram: [u8; 3]) -> Result<Vec<SymbolId>> { Ok(vec![]) }",
+                "fn get_trigram_postings(&self, trigram: [u8; 3]) -> Result<Vec<SymbolId>>",
+            ),
+            (
+                "pub(crate) fn encode_trigram_vec(values: &[[u8; 3]]) -> Vec<u8> { vec![] }",
+                "pub(crate) fn encode_trigram_vec(values: &[[u8; 3]]) -> Vec<u8>",
+            ),
+            (
+                "pub fn pair<'a, T>(a: &'a T, b: (i32, [u8; 2])) -> &'a T { a }",
+                "pub fn pair<'a, T>(a: &'a T, b: (i32, [u8; 2])) -> &'a T",
+            ),
+        ];
+
+        for (src, expected) in cases {
+            let tree = parser.parse(src.as_bytes(), None).expect("parse");
+            let fn_node = tree.root_node().named_child(0).expect("fn node");
+            assert_eq!(
+                super::extract_signature(fn_node, src.as_bytes(), b"{;"),
+                expected
+            );
+        }
     }
 
     #[test]
