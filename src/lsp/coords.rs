@@ -23,7 +23,7 @@ pub(crate) struct LspRange {
 }
 
 /// Precomputed 0-based line-start byte offsets for fast coordinate conversion.
-#[allow(dead_code)] // Staged for Task 9b/9c
+#[allow(dead_code)] // Staged for Task 10
 pub(crate) struct LineIndex {
     line_starts: Vec<usize>,
 }
@@ -32,7 +32,7 @@ impl LineIndex {
     /// Indexes `\n` and `\r\n` line breaks in `source`.
     ///
     /// Empty files have one line starting at byte 0. A trailing newline starts a final empty line.
-    #[allow(dead_code)] // Staged for Task 9b/9c
+    #[allow(dead_code)] // Staged for Task 10
     pub(crate) fn new(source: &str) -> Self {
         let mut line_starts = vec![0];
         for (idx, byte) in source.as_bytes().iter().enumerate() {
@@ -44,7 +44,7 @@ impl LineIndex {
     }
 
     /// Number of lines in the indexed buffer (always >= 1, saturating at `u32::MAX`).
-    #[allow(dead_code)] // Staged for Task 9b/9c
+    #[allow(dead_code)] // Staged for Task 10
     pub(crate) fn line_count(&self) -> u32 {
         u32::try_from(self.line_starts.len()).unwrap_or(u32::MAX)
     }
@@ -52,7 +52,7 @@ impl LineIndex {
     /// Converts a UTF-8 byte offset in `source` to an LSP UTF-16 position.
     ///
     /// Returns `None` when `byte_offset > source.len()` or lands inside a UTF-8 codepoint.
-    #[allow(dead_code)] // Staged for Task 9b/9c
+    #[allow(dead_code)] // Staged for Task 10
     pub(crate) fn byte_offset_to_lsp(
         &self,
         source: &str,
@@ -83,7 +83,7 @@ impl LineIndex {
     ///
     /// Returns `None` if `pos.line >= self.line_count()` or if `pos.character` falls strictly
     /// inside a UTF-16 surrogate pair. Characters past line content end clamp to content end.
-    #[allow(dead_code)] // Staged for Task 9b/9c
+    #[allow(dead_code)] // Staged for Task 10
     pub(crate) fn lsp_to_byte_offset(&self, source: &str, pos: LspPosition) -> Option<usize> {
         let line_idx = usize::try_from(pos.line).ok()?;
         let line_start = *self.line_starts.get(line_idx)?;
@@ -106,7 +106,7 @@ impl LineIndex {
     }
 
     /// Converts a Tree-sitter `(row, col_byte)` coordinate to an LSP UTF-16 position.
-    #[allow(dead_code)] // Staged for Task 9b/9c
+    #[allow(dead_code)] // Staged for Task 10
     pub(crate) fn line_col_byte_to_lsp(
         &self,
         source: &str,
@@ -186,7 +186,7 @@ fn path_str_to_file_uri(raw: &str) -> Result<String> {
 /// Parses a `file://` URI (empty host or `localhost`) into a filesystem path.
 ///
 /// Rejects other schemes, non-local hosts, malformed `%XX` escapes, and invalid UTF-8.
-#[allow(dead_code)] // Staged for Task 9b/9c
+#[allow(dead_code)] // Staged for Task 10
 pub(crate) fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
     let rest = uri
         .strip_prefix("file://")

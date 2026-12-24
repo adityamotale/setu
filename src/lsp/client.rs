@@ -18,7 +18,6 @@ use crate::lsp::transport::LspTransport;
 use crate::mcp::protocol::{JsonRpcResponse, METHOD_NOT_FOUND};
 
 /// Subset of server capabilities used by Setu's lazy LSP enrichment.
-#[allow(dead_code)] // Staged for Task 9c/10
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LspCapabilities {
     pub(crate) references: bool,
@@ -27,7 +26,6 @@ pub(crate) struct LspCapabilities {
 }
 
 /// Resolved LSP `Location` (or normalized `LocationLink` target).
-#[allow(dead_code)] // Staged for Task 9c/10
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LspLocation {
     pub(crate) uri: String,
@@ -35,7 +33,6 @@ pub(crate) struct LspLocation {
 }
 
 /// LSP `CallHierarchyItem` preserving exact wire JSON for round-tripping `data`.
-#[allow(dead_code)] // Staged for Task 9c/10
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LspCallHierarchyItem {
     pub(crate) name: String,
@@ -47,7 +44,6 @@ pub(crate) struct LspCallHierarchyItem {
 }
 
 /// Incoming caller entry returned by `callHierarchy/incomingCalls`.
-#[allow(dead_code)] // Staged for Task 9c/10
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LspIncomingCall {
     pub(crate) from: LspCallHierarchyItem,
@@ -55,7 +51,6 @@ pub(crate) struct LspIncomingCall {
 }
 
 /// Outgoing callee entry returned by `callHierarchy/outgoingCalls`.
-#[allow(dead_code)] // Staged for Task 9c/10
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LspOutgoingCall {
     pub(crate) to: LspCallHierarchyItem,
@@ -63,7 +58,6 @@ pub(crate) struct LspOutgoingCall {
 }
 
 /// Synchronous, deadline-bounded LSP JSON-RPC 2.0 client over `LspTransport`.
-#[allow(dead_code)] // Staged for Task 9c/10
 pub(crate) struct LspClient {
     transport: LspTransport,
     next_id: AtomicU64,
@@ -72,14 +66,12 @@ pub(crate) struct LspClient {
 
 impl LspClient {
     /// Spawns a language server subprocess and wraps its stdio transport.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn spawn(spec: &LspServerSpec, root_dir: &Path) -> Result<Self> {
         let transport = LspTransport::spawn(spec, root_dir)?;
         Ok(Self::from_transport(transport))
     }
 
     /// Wraps an existing `LspTransport` (used directly by in-process mock server tests).
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn from_transport(transport: LspTransport) -> Self {
         Self {
             transport,
@@ -89,19 +81,16 @@ impl LspClient {
     }
 
     /// Returns the capabilities negotiated during `initialize`.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn capabilities(&self) -> LspCapabilities {
         self.capabilities
     }
 
     /// Returns `true` when the underlying server process is still running.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn is_alive(&self) -> bool {
         self.transport.is_alive()
     }
 
     /// Sends a JSON-RPC 2.0 notification without waiting for a response.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn notify(&self, method: &str, params: Value) -> Result<()> {
         let msg = json!({
             "jsonrpc": "2.0",
@@ -118,7 +107,6 @@ impl LspClient {
     ///
     /// Server-initiated requests received while waiting are answered inline so the server cannot
     /// deadlock; notifications and responses for other request IDs are ignored.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let msg = json!({
@@ -166,7 +154,6 @@ impl LspClient {
     }
 
     /// Performs the LSP `initialize` -> `initialized` handshake and records server capabilities.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn initialize(
         &mut self,
         root_dir: &Path,
@@ -209,7 +196,6 @@ impl LspClient {
     }
 
     /// Sends `textDocument/didOpen`.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn did_open(
         &self,
         uri: &str,
@@ -231,7 +217,6 @@ impl LspClient {
     }
 
     /// Sends `textDocument/didChange` with full-text synchronization.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn did_change(&self, uri: &str, version: i32, text: &str) -> Result<()> {
         self.notify(
             "textDocument/didChange",
@@ -248,7 +233,6 @@ impl LspClient {
     }
 
     /// Sends `textDocument/didClose`.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn did_close(&self, uri: &str) -> Result<()> {
         self.notify(
             "textDocument/didClose",
@@ -261,7 +245,6 @@ impl LspClient {
     }
 
     /// Queries `textDocument/references`, normalizing `null` to an empty `Vec`.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn references(
         &self,
         uri: &str,
@@ -280,7 +263,6 @@ impl LspClient {
 
     /// Queries `textDocument/definition`, handling `null`, single `Location`, `Location[]`, and
     /// `LocationLink[]` responses.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn definition(
         &self,
         uri: &str,
@@ -296,7 +278,6 @@ impl LspClient {
     }
 
     /// Queries `textDocument/prepareCallHierarchy`, preserving raw item JSON for follow-up calls.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn prepare_call_hierarchy(
         &self,
         uri: &str,
@@ -319,7 +300,6 @@ impl LspClient {
     }
 
     /// Queries `callHierarchy/incomingCalls`, forwarding `item`'s exact raw JSON.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn incoming_calls(
         &self,
         item: &LspCallHierarchyItem,
@@ -345,7 +325,6 @@ impl LspClient {
     }
 
     /// Queries `callHierarchy/outgoingCalls`, forwarding `item`'s exact raw JSON.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn outgoing_calls(
         &self,
         item: &LspCallHierarchyItem,
@@ -371,7 +350,6 @@ impl LspClient {
     }
 
     /// Performs best-effort `shutdown` + `exit` and terminates the underlying transport.
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn shutdown(&mut self, timeout: Duration) -> Result<()> {
         let _ = self.request("shutdown", Value::Null, timeout);
         let _ = self.notify("exit", Value::Null);

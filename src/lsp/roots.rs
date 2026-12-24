@@ -12,7 +12,6 @@ use crate::types::Language;
 ///
 /// Falls back to `repo_root` when `file_path` lies outside `repo_root`, when `lang` has no
 /// manifest rules, or when no matching manifest exists inside `repo_root`.
-#[allow(dead_code)] // Staged for Task 9b/9c
 pub(crate) fn resolve_project_root(repo_root: &Path, file_path: &Path, lang: Language) -> PathBuf {
     let abs_file = if file_path.is_absolute() {
         file_path.to_path_buf()

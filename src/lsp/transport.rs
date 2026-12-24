@@ -194,7 +194,6 @@ impl LspTransport {
     }
 
     /// Returns `true` when the backing child process has not exited (always `true` for `from_io`).
-    #[allow(dead_code)] // Staged for Task 9c/10
     pub(crate) fn is_alive(&self) -> bool {
         let Some(ref child_mutex) = self.child else {
             return true;

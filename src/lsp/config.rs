@@ -9,7 +9,6 @@ use crate::error::{Result, SetuError};
 use crate::types::Language;
 
 /// Supported external language server families.
-#[allow(dead_code)] // Staged for Task 9b/9c
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum LspServerKind {
     RustAnalyzer,
@@ -21,7 +20,6 @@ pub(crate) enum LspServerKind {
 }
 
 /// Resolved executable command line for launching a language server over stdio.
-#[allow(dead_code)] // Staged for Task 9b/9c
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LspServerSpec {
     pub(crate) kind: LspServerKind,
@@ -97,7 +95,6 @@ const GO_CANDIDATES: &[ServerCandidate] = &[ServerCandidate {
 }];
 
 /// Returns the LSP `languageId` for `lang` and `path`, or `None` if unsupported.
-#[allow(dead_code)] // Staged for Task 9b/9c
 pub(crate) fn lsp_language_id(lang: Language, path: &Path) -> Option<&'static str> {
     match lang {
         Language::Rust => Some("rust"),
@@ -122,7 +119,6 @@ pub(crate) fn lsp_language_id(lang: Language, path: &Path) -> Option<&'static st
 }
 
 /// Discovers a language server for `lang` using `PATH` and optional `SETU_LSP_*` overrides.
-#[allow(dead_code)] // Staged for Task 9b/9c
 pub(crate) fn discover_server(lang: Language) -> Result<LspServerSpec> {
     let search_dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|raw| std::env::split_paths(&raw).collect())
@@ -135,7 +131,6 @@ pub(crate) fn discover_server(lang: Language) -> Result<LspServerSpec> {
 }
 
 /// Pure discovery helper searching `search_dirs` (or validating `override_bin` first).
-#[allow(dead_code)] // Staged for Task 9b/9c
 pub(crate) fn discover_server_in_dirs(
     lang: Language,
     search_dirs: &[PathBuf],
