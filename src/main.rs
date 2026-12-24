@@ -6,6 +6,8 @@
 mod daemon;
 mod error;
 mod extract;
+#[cfg_attr(not(test), allow(dead_code))]
+mod graph;
 mod index;
 mod io;
 mod lsp;
