@@ -13,7 +13,7 @@
       "ecosystem": "Rust",
       "url": "https://github.com/BurntSushi/ripgrep.git",
       "path": "bench_repos/ripgrep",
-      "commit": "HEAD",
+      "commit": "496a9db8afade4e21334133af92fabff15f7cf4e",
       "description": "BurntSushi/ripgrep regex search tool"
     },
     {
@@ -21,7 +21,7 @@
       "ecosystem": "Python",
       "url": "https://github.com/fastapi/fastapi.git",
       "path": "bench_repos/fastapi",
-      "commit": "HEAD",
+      "commit": "1144dfe85ab9b97d902588e1da50099c620b9a8a",
       "description": "FastAPI Python web framework"
     },
     {
@@ -29,7 +29,7 @@
       "ecosystem": "JS/TS/TSX/CSS/JSON/MD",
       "url": "https://github.com/excalidraw/excalidraw.git",
       "path": "bench_repos/excalidraw",
-      "commit": "HEAD",
+      "commit": "c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c",
       "description": "Excalidraw virtual whiteboard app"
     },
     {
@@ -37,7 +37,7 @@
       "ecosystem": "Go",
       "url": "https://github.com/caddyserver/caddy.git",
       "path": "bench_repos/caddy",
-      "commit": "HEAD",
+      "commit": "5d7ae8cad6598afddddab8fe68dcae058d67b0d6",
       "description": "Caddy web server"
     },
     {
@@ -45,7 +45,7 @@
       "ecosystem": "C/Headers/Make",
       "url": "https://github.com/jqlang/jq.git",
       "path": "bench_repos/jq",
-      "commit": "HEAD",
+      "commit": "8e5fe4a2dcb7c6c5b2f13f86684fa05410ae25d8",
       "description": "jq command-line JSON processor"
     }
   ]

@@ -1,23 +1,29 @@
 # Tier 1 Multi-Language Benchmark Report
 
 - Binary: `/home/penguin/setu/target/release/setu`
-- Timestamp (UTC): `2026-12-24T18:17:34Z`
+- Timestamp (UTC): `2026-12-24T18:30:54Z`
 - `rg` cap: first 50 lines / 16 KiB
-- Note: `rg` baseline skipped (`--skip-rg`)
 
 ## Summary by Repository
 
 | Repo | Ecosystem | Files | Cold Index (ms) | Warm Map (ms) | Index (MiB) | Setu p95 (ms) | rg p95 (ms) | Setu R@5 | rg R@5 | Setu MRR | rg MRR | Avg Bytes (Setu / rg cap / rg raw) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| setu | Rust | 61 | 289.5 | 6.92 | 0.83 | 6.34 | n/a | 90.0% | n/a | 0.701 | n/a | 1063 / n/a / n/a |
-| **overall** | 1 repo(s) | - | - | - | - | **6.34** | **n/a** | **90.0%** | **n/a** | **0.701** | **n/a** | **1063 / n/a / n/a** |
+| setu | Rust | 71 | 492.3 | 10.26 | 0.83 | 9.69 | 17.90 | 90.0% | 60.0% | 0.701 | 0.489 | 1065 / 1158 / 1680 |
+| ripgrep | Rust | 225 | 1184.3 | 30.63 | 2.81 | 29.21 | 30.46 | 90.0% | 70.0% | 0.831 | 0.665 | 1707 / 1456 / 3901 |
+| fastapi | Python | 3265 | 191819.9 | 135.15 | 72.14 | 149.76 | 195.88 | 90.0% | 80.0% | 0.725 | 0.744 | 1451 / 610 / 610 |
+| excalidraw | JS/TS/TSX/CSS/JSON/MD | 1428 | 11137.0 | 48.71 | 9.50 | 47.41 | 85.99 | 80.0% | 70.0% | 0.698 | 0.700 | 1960 / 1567 / 2877 |
+| caddy | Go | 763 | 2348.7 | 22.13 | 4.22 | 22.29 | 50.56 | 100.0% | 70.0% | 0.767 | 0.610 | 1711 / 3030 / 31479 |
+| jq | C/Headers/Make | 418 | 347.9 | 17.98 | 1.25 | 17.17 | 32.69 | 50.0% | 50.0% | 0.500 | 0.435 | 796 / 1122 / 1122 |
+| **overall** | 6 repo(s) | - | - | - | - | **127.02** | **183.84** | **83.3%** | **66.7%** | **0.704** | **0.607** | **1448 / 1490 / 6945** |
+
+Overall byte reduction vs `rg` capped: **2.8%**; vs `rg` raw: **79.1%**.
 
 ## Breakdown by Category
 
 | Category | Queries | Setu p50 (ms) | Setu p95 (ms) | rg p50 (ms) | rg p95 (ms) | Setu R@5 | rg R@5 | Setu MRR | rg MRR | Avg Bytes (Setu / rg cap / rg raw) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| exact_symbol | 2 | 6.11 | 6.12 | n/a | n/a | 100.0% | n/a | 1.000 | n/a | 1361 / n/a / n/a |
-| prefix_symbol | 2 | 5.83 | 6.10 | n/a | n/a | 100.0% | n/a | 1.000 | n/a | 1172 / n/a / n/a |
-| nl_concept | 2 | 6.33 | 6.44 | n/a | n/a | 50.0% | n/a | 0.171 | n/a | 1546 / n/a / n/a |
-| trigram_substring | 2 | 5.75 | 5.89 | n/a | n/a | 100.0% | n/a | 0.667 | n/a | 407 / n/a / n/a |
-| anchored | 2 | 5.82 | 5.83 | n/a | n/a | 100.0% | n/a | 0.667 | n/a | 830 / n/a / n/a |
+| exact_symbol | 12 | 23.39 | 124.88 | 39.26 | 175.41 | 91.7% | 100.0% | 0.917 | 0.903 | 1551 / 117 / 117 |
+| prefix_symbol | 12 | 22.85 | 123.89 | 39.13 | 172.62 | 91.7% | 100.0% | 0.815 | 0.903 | 1657 / 157 / 157 |
+| nl_concept | 12 | 22.50 | 124.74 | 40.27 | 176.93 | 83.3% | 25.0% | 0.654 | 0.246 | 1688 / 2892 / 4271 |
+| trigram_substring | 12 | 21.79 | 132.26 | 38.58 | 195.79 | 83.3% | 16.7% | 0.522 | 0.136 | 1230 / 4019 / 29912 |
+| anchored | 12 | 22.43 | 149.35 | 39.61 | 186.60 | 66.7% | 91.7% | 0.611 | 0.847 | 1116 / 267 / 267 |

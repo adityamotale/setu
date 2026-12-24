@@ -1,0 +1,105 @@
+{
+  "repo_id": "fastapi",
+  "queries": [
+    {
+      "id": "fastapi_exact_solve_dependencies",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "solve_dependencies" },
+      "rg_pattern": "def solve_dependencies",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/dependencies/utils.py"],
+      "expected_line_range": [736, 755]
+    },
+    {
+      "id": "fastapi_exact_serialize_response",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "serialize_response" },
+      "rg_pattern": "def serialize_response",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/routing.py"],
+      "expected_line_range": [330, 350]
+    },
+    {
+      "id": "fastapi_prefix_get_openapi_op",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "get_openapi_op" },
+      "rg_pattern": "def get_openapi_op",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/openapi/utils.py"],
+      "expected_line_range": [218, 290]
+    },
+    {
+      "id": "fastapi_prefix_include_rou",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "include_rou" },
+      "rg_pattern": "def include_rou",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/routing.py", "fastapi/applications.py"],
+      "expected_line_range": null
+    },
+    {
+      "id": "fastapi_nl_get_dependant",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "get dependant" },
+      "rg_pattern": "get_dependant",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/dependencies/utils.py"],
+      "expected_line_range": [382, 405]
+    },
+    {
+      "id": "fastapi_nl_add_api_route",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "add api route" },
+      "rg_pattern": "add_api_route",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/routing.py"],
+      "expected_line_range": [3218, 3240]
+    },
+    {
+      "id": "fastapi_trigram_ze_respon",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "ze_respon" },
+      "rg_pattern": "ze_respon",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/routing.py"],
+      "expected_line_range": [330, 350]
+    },
+    {
+      "id": "fastapi_trigram_ve_depend",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "ve_depend" },
+      "rg_pattern": "ve_depend",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/dependencies/utils.py"],
+      "expected_line_range": [736, 755]
+    },
+    {
+      "id": "fastapi_anchor_frontend_path_empty",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "A frontend path cannot be empty", "scope": "error_msg" },
+      "rg_pattern": "A frontend path cannot be empty",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/routing.py"],
+      "expected_line_range": [2080, 2092]
+    },
+    {
+      "id": "fastapi_anchor_response_not_awaited",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "Response not awaited", "scope": "error_msg" },
+      "rg_pattern": "Response not awaited",
+      "rg_fixed": true,
+      "expected_files": ["fastapi/routing.py"],
+      "expected_line_range": [168, 185]
+    }
+  ]
+}

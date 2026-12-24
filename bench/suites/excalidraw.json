@@ -1,0 +1,105 @@
+{
+  "repo_id": "excalidraw",
+  "queries": [
+    {
+      "id": "excalidraw_exact_serialize_as_json",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "serializeAsJSON" },
+      "rg_pattern": "export const serializeAsJSON",
+      "rg_fixed": true,
+      "expected_files": ["packages/excalidraw/data/json.ts"],
+      "expected_line_range": [42, 60]
+    },
+    {
+      "id": "excalidraw_exact_restore_elements",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "restoreElements" },
+      "rg_pattern": "export const restoreElements",
+      "rg_fixed": true,
+      "expected_files": ["packages/excalidraw/data/restore.ts"],
+      "expected_line_range": [994, 1015]
+    },
+    {
+      "id": "excalidraw_prefix_image_export_di",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "ImageExportDi" },
+      "rg_pattern": "export const ImageExportDi",
+      "rg_fixed": true,
+      "expected_files": ["packages/excalidraw/components/ImageExportDialog.tsx"],
+      "expected_line_range": [688, 710]
+    },
+    {
+      "id": "excalidraw_prefix_is_linear_elem",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "isLinearElem" },
+      "rg_pattern": "export const isLinearElem",
+      "rg_fixed": true,
+      "expected_files": ["packages/element/src/typeChecks.ts"],
+      "expected_line_range": [124, 185]
+    },
+    {
+      "id": "excalidraw_nl_get_element_bounds",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "get element bounds" },
+      "rg_pattern": "getElementBounds",
+      "rg_fixed": true,
+      "expected_files": ["packages/element/src/bounds.ts"],
+      "expected_line_range": [1310, 1330]
+    },
+    {
+      "id": "excalidraw_nl_new_arrow_element",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "new arrow element" },
+      "rg_pattern": "newArrowElement",
+      "rg_fixed": true,
+      "expected_files": ["packages/element/src/newElement.ts"],
+      "expected_line_range": [658, 680]
+    },
+    {
+      "id": "excalidraw_trigram_alize_as_js",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "alizeAsJS" },
+      "rg_pattern": "alizeAsJS",
+      "rg_fixed": true,
+      "expected_files": ["packages/excalidraw/data/json.ts"],
+      "expected_line_range": [42, 60]
+    },
+    {
+      "id": "excalidraw_trigram_ore_elemen",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "oreElemen" },
+      "rg_pattern": "oreElemen",
+      "rg_fixed": true,
+      "expected_files": ["packages/excalidraw/data/restore.ts"],
+      "expected_line_range": [994, 1015]
+    },
+    {
+      "id": "excalidraw_anchor_invalid_library",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "Invalid library", "scope": "error_msg" },
+      "rg_pattern": "Invalid library",
+      "rg_fixed": true,
+      "expected_files": ["packages/excalidraw/data/blob.ts"],
+      "expected_line_range": [224, 236]
+    },
+    {
+      "id": "excalidraw_anchor_i18n_color_picker",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "labels.colorPicker" },
+      "rg_pattern": "labels.colorPicker",
+      "rg_fixed": true,
+      "expected_files": ["packages/excalidraw/components/ColorPicker/Picker.tsx"],
+      "expected_line_range": [146, 160]
+    }
+  ]
+}

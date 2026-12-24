@@ -1,0 +1,105 @@
+{
+  "repo_id": "caddy",
+  "queries": [
+    {
+      "id": "caddy_exact_http_basic_auth",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "HTTPBasicAuth" },
+      "rg_pattern": "type HTTPBasicAuth struct",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/caddyauth/basicauth.go"],
+      "expected_line_range": [34, 48]
+    },
+    {
+      "id": "caddy_exact_http_transport",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "HTTPTransport" },
+      "rg_pattern": "type HTTPTransport struct",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/reverseproxy/httptransport.go"],
+      "expected_line_range": [52, 68]
+    },
+    {
+      "id": "caddy_prefix_copy_response",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "CopyResponseH" },
+      "rg_pattern": "type CopyResponseH",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/reverseproxy/copyresponse.go"],
+      "expected_line_range": null
+    },
+    {
+      "id": "caddy_prefix_file_serv",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "FileServ" },
+      "rg_pattern": "type FileServ",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/fileserver/staticfiles.go"],
+      "expected_line_range": [96, 115]
+    },
+    {
+      "id": "caddy_nl_http_basic_auth",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "http basic auth" },
+      "rg_pattern": "HTTPBasicAuth",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/caddyauth/basicauth.go"],
+      "expected_line_range": [34, 48]
+    },
+    {
+      "id": "caddy_nl_http_transport",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "http transport" },
+      "rg_pattern": "HTTPTransport",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/reverseproxy/httptransport.go"],
+      "expected_line_range": [52, 68]
+    },
+    {
+      "id": "caddy_trigram_asic_auth",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "BasicAut" },
+      "rg_pattern": "BasicAut",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/caddyauth/basicauth.go"],
+      "expected_line_range": [34, 48]
+    },
+    {
+      "id": "caddy_trigram_ansport",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "PTranspo" },
+      "rg_pattern": "PTranspo",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/reverseproxy/httptransport.go"],
+      "expected_line_range": [52, 68]
+    },
+    {
+      "id": "caddy_anchor_compiling_regexp",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "compiling regexp for mapping", "scope": "error_msg" },
+      "rg_pattern": "compiling regexp for mapping",
+      "rg_fixed": true,
+      "expected_files": ["modules/caddyhttp/map/map.go"],
+      "expected_line_range": [76, 90]
+    },
+    {
+      "id": "caddy_anchor_build_from_source",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "Build from source", "scope": "docs" },
+      "rg_pattern": "Build from source",
+      "rg_fixed": true,
+      "expected_files": ["README.md"],
+      "expected_line_range": [98, 112]
+    }
+  ]
+}

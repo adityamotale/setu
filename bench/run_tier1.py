@@ -56,10 +56,10 @@ def dir_size_bytes(path: Path) -> int:
     return total
 
 
-def count_repo_files(repo_path: Path, has_rg: bool) -> int:
+def count_repo_files(repo_path: Path, has_rg: bool, rg_bin: str = "rg") -> int:
     if has_rg:
         res = subprocess.run(
-            ["rg", "--files"],
+            [rg_bin, "--files"],
             cwd=str(repo_path),
             capture_output=True,
             text=True,
@@ -234,8 +234,10 @@ class McpClient:
                     self.proc.wait(timeout=3)
 
 
-def run_rg(repo_path: Path, pattern: str, fixed: bool) -> tuple[str, int, int, float]:
-    cmd = ["rg", "--line-number", "--no-heading", "--smart-case"]
+def run_rg(
+    repo_path: Path, pattern: str, fixed: bool, rg_bin: str = "rg"
+) -> tuple[str, int, int, float]:
+    cmd = [rg_bin, "--line-number", "--no-heading", "--smart-case"]
     if fixed:
         cmd.append("-F")
     cmd.append(pattern)
@@ -328,11 +330,15 @@ def summarize_queries(rows: list[dict[str, Any]], skip_rg: bool = False) -> dict
 
 
 def benchmark_repo(
-    binary: Path, entry: dict[str, Any], suite: dict[str, Any], skip_rg: bool
+    binary: Path,
+    entry: dict[str, Any],
+    suite: dict[str, Any],
+    skip_rg: bool,
+    rg_bin: str = "rg",
 ) -> dict[str, Any]:
     repo_id = entry["id"]
     repo_path = (ROOT / entry["path"]).resolve()
-    files = count_repo_files(repo_path, has_rg=not skip_rg)
+    files = count_repo_files(repo_path, has_rg=not skip_rg, rg_bin=rg_bin)
     tmp_cache = Path(tempfile.mkdtemp(prefix=f"setu_bench_{repo_id}_"))
 
     client: McpClient | None = None
@@ -373,7 +379,7 @@ def benchmark_repo(
                 rg_rank = None
             else:
                 rg_text, rg_raw_bytes, rg_capped_bytes, rg_ms = run_rg(
-                    repo_path, q["rg_pattern"], bool(q.get("rg_fixed", False))
+                    repo_path, q["rg_pattern"], bool(q.get("rg_fixed", False)), rg_bin=rg_bin
                 )
                 rg_rank = find_rg_rank(rg_text, expected_files, expected_line_range)
 
@@ -510,7 +516,19 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run Setu measurements only when ripgrep (rg) is unavailable",
     )
+    parser.add_argument(
+        "--rg-bin",
+        default="rg",
+        help="Path or command name for ripgrep binary (default: rg)",
+    )
     return parser.parse_args()
+
+
+def resolve_rg_bin(rg_bin_arg: str) -> str | None:
+    candidate = Path(rg_bin_arg)
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate.resolve())
+    return shutil.which(rg_bin_arg)
 
 
 def main() -> int:
@@ -520,9 +538,16 @@ def main() -> int:
         print(f"error: binary not found: {binary}", file=sys.stderr)
         return 2
 
-    if not args.skip_rg and shutil.which("rg") is None:
-        print("error: ripgrep (rg) not found in PATH (pass --skip-rg for Setu-only run)", file=sys.stderr)
-        return 2
+    rg_bin = args.rg_bin
+    if not args.skip_rg:
+        resolved_rg = resolve_rg_bin(args.rg_bin)
+        if resolved_rg is None:
+            print(
+                f"error: ripgrep ({args.rg_bin}) not found (pass --rg-bin or --skip-rg)",
+                file=sys.stderr,
+            )
+            return 2
+        rg_bin = resolved_rg
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     selected = None if args.repos == "all" else {r.strip() for r in args.repos.split(",") if r.strip()}
@@ -546,7 +571,7 @@ def main() -> int:
 
         suite = json.loads(suite_path.read_text(encoding="utf-8"))
         print(f"[run] {repo_id} ({len(suite['queries'])} queries)...", flush=True)
-        res = benchmark_repo(binary, entry, suite, skip_rg=args.skip_rg)
+        res = benchmark_repo(binary, entry, suite, skip_rg=args.skip_rg, rg_bin=rg_bin)
         repo_results.append(res)
         all_rows.extend(res["queries"])
         m = res["metrics"]

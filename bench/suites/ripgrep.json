@@ -1,0 +1,105 @@
+{
+  "repo_id": "ripgrep",
+  "queries": [
+    {
+      "id": "rg_exact_searcher_builder",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "SearcherBuilder" },
+      "rg_pattern": "pub struct SearcherBuilder",
+      "rg_fixed": true,
+      "expected_files": ["crates/searcher/src/searcher/mod.rs"],
+      "expected_line_range": [295, 315]
+    },
+    {
+      "id": "rg_exact_matcher_trait",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "Matcher" },
+      "rg_pattern": "pub trait Matcher",
+      "rg_fixed": true,
+      "expected_files": ["crates/matcher/src/lib.rs"],
+      "expected_line_range": [540, 560]
+    },
+    {
+      "id": "rg_prefix_regex_matcher_bu",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "RegexMatcherBu" },
+      "rg_pattern": "pub struct RegexMatcherBu",
+      "rg_fixed": true,
+      "expected_files": ["crates/pcre2/src/matcher.rs"],
+      "expected_line_range": [8, 25]
+    },
+    {
+      "id": "rg_prefix_binary_detect",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "binary_detect" },
+      "rg_pattern": "pub fn binary_detect",
+      "rg_fixed": true,
+      "expected_files": ["crates/searcher/src/searcher/mod.rs"],
+      "expected_line_range": [508, 525]
+    },
+    {
+      "id": "rg_nl_searcher_builder",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "searcher builder" },
+      "rg_pattern": "SearcherBuilder",
+      "rg_fixed": true,
+      "expected_files": ["crates/searcher/src/searcher/mod.rs"],
+      "expected_line_range": [295, 320]
+    },
+    {
+      "id": "rg_nl_sink_error",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "sink error" },
+      "rg_pattern": "SinkError",
+      "rg_fixed": true,
+      "expected_files": ["crates/searcher/src/sink.rs"],
+      "expected_line_range": [12, 30]
+    },
+    {
+      "id": "rg_trigram_cher_build",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "cherBuild" },
+      "rg_pattern": "cherBuild",
+      "rg_fixed": true,
+      "expected_files": ["crates/searcher/src/searcher/mod.rs"],
+      "expected_line_range": [295, 320]
+    },
+    {
+      "id": "rg_trigram_nary_detec",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "nary_detec" },
+      "rg_pattern": "nary_detec",
+      "rg_fixed": true,
+      "expected_files": ["crates/searcher/src/searcher/mod.rs"],
+      "expected_line_range": [508, 525]
+    },
+    {
+      "id": "rg_anchor_hybrid_regex_err",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "error building Rust regex in hybrid mode", "scope": "error_msg" },
+      "rg_pattern": "error building Rust regex in hybrid mode",
+      "rg_fixed": true,
+      "expected_files": ["crates/core/flags/hiargs.rs"],
+      "expected_line_range": [395, 410]
+    },
+    {
+      "id": "rg_anchor_automatic_filtering",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "Automatic filtering", "scope": "docs" },
+      "rg_pattern": "Automatic filtering",
+      "rg_fixed": true,
+      "expected_files": ["GUIDE.md"],
+      "expected_line_range": [168, 180]
+    }
+  ]
+}

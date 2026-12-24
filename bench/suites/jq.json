@@ -1,0 +1,105 @@
+{
+  "repo_id": "jq",
+  "queries": [
+    {
+      "id": "jq_exact_jv_dump_string",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "jv_dump_string" },
+      "rg_pattern": "jv jv_dump_string(",
+      "rg_fixed": true,
+      "expected_files": ["src/jv_print.c"],
+      "expected_line_range": [396, 412]
+    },
+    {
+      "id": "jq_exact_jq_compile_args",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "jq_compile_args" },
+      "rg_pattern": "int jq_compile_args(",
+      "rg_fixed": true,
+      "expected_files": ["src/execute.c", "src/jq.h"],
+      "expected_line_range": null
+    },
+    {
+      "id": "jq_prefix_jv_parse_si",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "jv_parse_si" },
+      "rg_pattern": "jv jv_parse_si",
+      "rg_fixed": true,
+      "expected_files": ["src/jv_parse.c", "src/jv.h"],
+      "expected_line_range": null
+    },
+    {
+      "id": "jq_prefix_jq_teard",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "jq_teard" },
+      "rg_pattern": "void jq_teard",
+      "rg_fixed": true,
+      "expected_files": ["src/execute.c"],
+      "expected_line_range": [1146, 1165]
+    },
+    {
+      "id": "jq_nl_dump_string",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "dump string" },
+      "rg_pattern": "jv_dump_string",
+      "rg_fixed": true,
+      "expected_files": ["src/jv_print.c"],
+      "expected_line_range": [396, 420]
+    },
+    {
+      "id": "jq_nl_compile_args",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "compile args" },
+      "rg_pattern": "jq_compile_args",
+      "rg_fixed": true,
+      "expected_files": ["src/execute.c", "src/jq.h"],
+      "expected_line_range": null
+    },
+    {
+      "id": "jq_trigram_mp_string",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "mp_strin" },
+      "rg_pattern": "mp_strin",
+      "rg_fixed": true,
+      "expected_files": ["src/jv_print.c"],
+      "expected_line_range": [396, 420]
+    },
+    {
+      "id": "jq_trigram_ile_args",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "ile_args" },
+      "rg_pattern": "ile_args",
+      "rg_fixed": true,
+      "expected_files": ["src/execute.c", "src/jq.h"],
+      "expected_line_range": null
+    },
+    {
+      "id": "jq_anchor_equality_too_deep",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "Equality check too deep", "scope": "error_msg" },
+      "rg_pattern": "Equality check too deep",
+      "rg_fixed": true,
+      "expected_files": ["src/builtin.c"],
+      "expected_line_range": [310, 420]
+    },
+    {
+      "id": "jq_anchor_makefile_am_cflags",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "libjq_la_SOURCES" },
+      "rg_pattern": "libjq_la_SOURCES",
+      "rg_fixed": true,
+      "expected_files": ["Makefile.am"],
+      "expected_line_range": [58, 70]
+    }
+  ]
+}
