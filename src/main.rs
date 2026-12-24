@@ -1,9 +1,9 @@
-//! CLI entry point for Setu's extraction and query pipeline.
+//! CLI entry point for Setu's MCP `stdio` shim, background daemon, and smoke command.
 //!
-//! Reads a repository root from `argv[1]`, opens a temporary `WorkspaceIndex`, runs `sync()`,
-//! executes smoke queries (`get_repo_map`, `search_symbols`, `search_anchored`), and prints
-//! summary timing to `stderr`. `stdout` is strictly reserved for the MCP JSON-RPC transport.
+//! `stdout` is strictly reserved for raw MCP JSON-RPC frames emitted by `serve`. All diagnostics,
+//! help, version output, and smoke summaries are written to `stderr`.
 
+mod daemon;
 mod error;
 mod extract;
 mod index;
@@ -15,19 +15,93 @@ mod traits;
 mod types;
 mod workspace;
 
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::daemon::{DaemonConfig, resolve_repo_paths, run_daemon, run_stdio_shim};
 use crate::search::{AnchorSearchQuery, RepoMapRequest, SymbolSearchQuery};
 use crate::workspace::WorkspaceIndex;
 
-fn main() {
-    let Some(root_arg) = std::env::args_os().nth(1) else {
-        return;
+const DEFAULT_IDLE_SECS: u64 = 1_800;
+
+fn print_usage() {
+    eprintln!(
+        "usage:\n  \
+           setu [serve] [--root <dir>] [--cache-dir <dir>] [--idle-secs <N>]\n  \
+           setu daemon --root <dir> [--cache-dir <dir>] [--idle-secs <N>]\n  \
+           setu smoke <dir> [query]\n  \
+           setu --version | -V\n  \
+           setu --help | -h"
+    );
+}
+
+fn parse_flag_value(args: &[OsString], idx: usize, flag: &str) -> Result<OsString, String> {
+    args.get(idx + 1)
+        .cloned()
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn parse_serve_or_daemon_args(
+    args: &[OsString],
+    require_root: bool,
+) -> Result<(PathBuf, Option<PathBuf>, Duration), String> {
+    let mut root: Option<PathBuf> = None;
+    let mut cache_dir: Option<PathBuf> = None;
+    let mut idle_secs = DEFAULT_IDLE_SECS;
+
+    let mut i = 0;
+    while i < args.len() {
+        let Some(flag) = args[i].to_str() else {
+            return Err(format!(
+                "unexpected argument: {}",
+                args[i].to_string_lossy()
+            ));
+        };
+        match flag {
+            "--root" => {
+                root = Some(PathBuf::from(parse_flag_value(args, i, flag)?));
+                i += 2;
+            }
+            "--cache-dir" => {
+                cache_dir = Some(PathBuf::from(parse_flag_value(args, i, flag)?));
+                i += 2;
+            }
+            "--idle-secs" => {
+                let raw = parse_flag_value(args, i, flag)?;
+                let raw_str = raw
+                    .to_str()
+                    .ok_or_else(|| "invalid UTF-8 for --idle-secs".to_string())?;
+                idle_secs = raw_str
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --idle-secs value: '{raw_str}'"))?;
+                i += 2;
+            }
+            other => return Err(format!("unknown flag: {other}")),
+        }
+    }
+
+    let repo_root = match root {
+        Some(dir) => dir,
+        None if require_root => return Err("missing required flag: --root <dir>".to_string()),
+        None => PathBuf::from("."),
     };
-    let query_arg = std::env::args()
-        .nth(2)
+
+    Ok((repo_root, cache_dir, Duration::from_secs(idle_secs)))
+}
+
+fn run_smoke(args: &[OsString]) {
+    let Some(root_arg) = args.first() else {
+        eprintln!("usage: setu smoke <dir> [query]");
+        std::process::exit(2);
+    };
+    let query_arg = args
+        .get(1)
+        .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "TurboStore".to_string());
 
     let start = std::time::Instant::now();
-    let root = std::path::PathBuf::from(root_arg);
+    let root = PathBuf::from(root_arg);
     let mut store_dir = std::env::temp_dir();
     store_dir.push(format!("setu_smoke_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&store_dir);
@@ -121,6 +195,82 @@ fn main() {
     }
 
     let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+fn main() {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+
+    let (subcmd, rest) = match args.first().and_then(|s| s.to_str()) {
+        None => ("serve", &args[..]),
+        Some("serve") => ("serve", &args[1..]),
+        Some("daemon") => ("daemon", &args[1..]),
+        Some("smoke") => ("smoke", &args[1..]),
+        Some("--version" | "-V") => {
+            eprintln!("setu {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("--help" | "-h") => {
+            print_usage();
+            return;
+        }
+        Some(other) if other.starts_with("--") => ("serve", &args[..]),
+        Some(other) => {
+            eprintln!("unknown command: {other}");
+            print_usage();
+            std::process::exit(2);
+        }
+    };
+
+    match subcmd {
+        "serve" => {
+            let (root, cache_dir, idle_timeout) = match parse_serve_or_daemon_args(rest, false) {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    std::process::exit(2);
+                }
+            };
+            let paths = match resolve_repo_paths(&root, cache_dir.as_deref()) {
+                Ok(p) => p,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    std::process::exit(1);
+                }
+            };
+            if let Err(err) = run_stdio_shim(&paths, idle_timeout) {
+                eprintln!("shim error: {err}");
+                std::process::exit(1);
+            }
+        }
+        "daemon" => {
+            let (root, cache_dir, idle_timeout) = match parse_serve_or_daemon_args(rest, true) {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    std::process::exit(2);
+                }
+            };
+            let paths = match resolve_repo_paths(&root, cache_dir.as_deref()) {
+                Ok(p) => p,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    std::process::exit(1);
+                }
+            };
+            if let Err(err) = run_daemon(DaemonConfig {
+                paths,
+                idle_timeout,
+            }) {
+                eprintln!("daemon error: {err}");
+                std::process::exit(1);
+            }
+        }
+        "smoke" => run_smoke(rest),
+        _ => {
+            print_usage();
+            std::process::exit(2);
+        }
+    }
 }
 
 #[cfg(test)]
