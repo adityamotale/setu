@@ -8,6 +8,7 @@ mod error;
 mod extract;
 mod index;
 mod io;
+mod lsp;
 mod mcp;
 mod search;
 mod store;

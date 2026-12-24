@@ -14,6 +14,7 @@ pub(crate) enum SetuError {
     Parse { path: String, message: String },
     Storage(String),
     InvalidInput(String),
+    Lsp(String),
 }
 
 impl fmt::Display for SetuError {
@@ -23,6 +24,7 @@ impl fmt::Display for SetuError {
             Self::Parse { path, message } => write!(f, "parse error in {path}: {message}"),
             Self::Storage(msg) => write!(f, "storage error: {msg}"),
             Self::InvalidInput(msg) => write!(f, "invalid input: {msg}"),
+            Self::Lsp(msg) => write!(f, "lsp error: {msg}"),
         }
     }
 }
@@ -31,7 +33,7 @@ impl std::error::Error for SetuError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(err) => Some(err),
-            Self::Parse { .. } | Self::Storage(_) | Self::InvalidInput(_) => None,
+            Self::Parse { .. } | Self::Storage(_) | Self::InvalidInput(_) | Self::Lsp(_) => None,
         }
     }
 }
