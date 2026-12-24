@@ -94,19 +94,6 @@ impl TurboStore {
         Ok(Self { db })
     }
 
-    /// Returns metadata for all currently indexed files in ascending `FileId` order.
-    #[allow(dead_code)]
-    pub(crate) fn list_files(&self) -> Result<Vec<FileMeta>> {
-        let file_ids = self.load_meta_files()?;
-        let mut out = Vec::with_capacity(file_ids.len());
-        for id in file_ids {
-            if let Some(raw) = self.get_chunked(&id_key(b"f:", id))? {
-                out.push(codec::decode_file_meta_prefix(&raw)?);
-            }
-        }
-        Ok(out)
-    }
-
     fn set_raw(&self, key: &[u8], val: &[u8]) -> Result<()> {
         self.db.set(key, val).map_err(map_turbo_err)?;
         Ok(())
@@ -766,6 +753,17 @@ impl StorageEngine for TurboStore {
 
         self.del_chunked(&f_key)?;
         Ok(())
+    }
+
+    fn list_files(&self) -> Result<Vec<FileMeta>> {
+        let file_ids = self.load_meta_files()?;
+        let mut out = Vec::with_capacity(file_ids.len());
+        for id in file_ids {
+            if let Some(raw) = self.get_chunked(&id_key(b"f:", id))? {
+                out.push(codec::decode_file_meta_prefix(&raw)?);
+            }
+        }
+        Ok(out)
     }
 
     fn get_file_by_path(&self, path: &str) -> Result<Option<FileMeta>> {

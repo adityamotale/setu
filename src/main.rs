@@ -8,10 +8,12 @@ mod error;
 mod extract;
 mod index;
 mod io;
+mod search;
 mod store;
 mod traits;
 mod types;
 
+use crate::search::{RepoMapRequest, SearchEngine, SymbolSearchQuery};
 use crate::store::TurboStore;
 use crate::traits::StorageEngine;
 use crate::types::{
@@ -23,6 +25,9 @@ fn main() {
     let Some(root_arg) = std::env::args_os().nth(1) else {
         return;
     };
+    let query_arg = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "TurboStore".to_string());
 
     let start = std::time::Instant::now();
     let root = std::path::PathBuf::from(root_arg);
@@ -170,12 +175,15 @@ fn main() {
     }
 
     let extract_ms = start.elapsed().as_millis();
-    let mut sample_hits = 0usize;
     let mut open_ms = 0u128;
     let mut bulk_ms = 0u128;
     let mut flush_ms = 0u128;
     let mut reindex_us = 0u128;
     let mut query_us = 0u128;
+    let mut repo_map_us = 0u128;
+    let mut repo_map_files = 0usize;
+    let mut repo_map_tokens = 0usize;
+    let mut search_hits = Vec::new();
 
     let sample_reindex = store_batches.first().cloned();
     let open_t = std::time::Instant::now();
@@ -203,13 +211,42 @@ fn main() {
                 reindex_us = reindex_t.elapsed().as_micros();
             }
 
-            let query_t = std::time::Instant::now();
-            for _ in 0..100 {
-                if let Ok(hits) = store.get_symbol_postings("main") {
-                    sample_hits = hits.len();
+            match SearchEngine::from_store_with_centrality(&store, centrality) {
+                Ok(engine) => {
+                    let map_t = std::time::Instant::now();
+                    if let Ok(map) = engine.get_repo_map(
+                        &store,
+                        &RepoMapRequest {
+                            path_prefix: None,
+                            max_tokens: 1_500,
+                            include_tests: false,
+                        },
+                    ) {
+                        repo_map_files = map.files_included;
+                        repo_map_tokens = map.estimated_tokens;
+                    }
+                    repo_map_us = map_t.elapsed().as_micros();
+
+                    let query_t = std::time::Instant::now();
+                    if let Ok(hits) = engine.search_symbols(
+                        &store,
+                        &SymbolSearchQuery {
+                            query: &query_arg,
+                            limit: 10,
+                            kind: None,
+                            language: None,
+                            path_prefix: None,
+                            include_tests: true,
+                        },
+                    ) {
+                        search_hits = hits;
+                    }
+                    query_us = query_t.elapsed().as_micros();
+                }
+                Err(err) => {
+                    eprintln!("search engine init error: {err}");
                 }
             }
-            query_us = query_t.elapsed().as_micros() / 100;
         }
         Err(err) => {
             eprintln!("store open error: {err}");
@@ -219,11 +256,28 @@ fn main() {
 
     let elapsed_ms = start.elapsed().as_millis();
     eprintln!(
-        "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} sample_hits={sample_hits} elapsed_ms={elapsed_ms}"
+        "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} elapsed_ms={elapsed_ms}"
     );
     eprintln!(
-        "phases: extract_ms={extract_ms} open_ms={open_ms} bulk_ms={bulk_ms} flush_ms={flush_ms} reindex_us={reindex_us} avg_query_us={query_us}"
+        "phases: extract_ms={extract_ms} open_ms={open_ms} bulk_ms={bulk_ms} flush_ms={flush_ms} reindex_us={reindex_us} repo_map_us={repo_map_us} query_us={query_us}"
     );
+    eprintln!("repo_map: files_included={repo_map_files} estimated_tokens={repo_map_tokens}");
+    eprintln!(
+        "search({query_arg}): {} hits in {query_us}us",
+        search_hits.len()
+    );
+    for (idx, hit) in search_hits.iter().take(5).enumerate() {
+        eprintln!(
+            "  #{}: {} ({:?}, {:.2}) {}:L{}-{}",
+            idx + 1,
+            hit.name,
+            hit.match_tier,
+            hit.score,
+            hit.file_path,
+            hit.start_line,
+            hit.end_line
+        );
+    }
 }
 
 #[cfg(test)]

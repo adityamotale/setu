@@ -26,6 +26,7 @@ pub(crate) trait StorageEngine {
     fn upsert_file_index(&mut self, batch: FileIndexBatch) -> Result<()>;
     fn bulk_index(&mut self, batches: Vec<FileIndexBatch>) -> Result<()>;
     fn remove_file(&mut self, file_id: FileId) -> Result<()>;
+    fn list_files(&self) -> Result<Vec<FileMeta>>;
     fn get_file_by_path(&self, path: &str) -> Result<Option<FileMeta>>;
     fn get_symbol(&self, id: SymbolId) -> Result<Option<Symbol>>;
     fn get_file_symbols(&self, file_id: FileId) -> Result<Vec<Symbol>>;
