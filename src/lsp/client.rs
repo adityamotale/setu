@@ -263,6 +263,7 @@ impl LspClient {
 
     /// Queries `textDocument/definition`, handling `null`, single `Location`, `Location[]`, and
     /// `LocationLink[]` responses.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn definition(
         &self,
         uri: &str,
@@ -412,6 +413,7 @@ fn parse_location(val: &Value) -> Option<LspLocation> {
     Some(LspLocation { uri, range })
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn parse_location_link(val: &Value) -> Option<LspLocation> {
     let uri = val.get("targetUri")?.as_str()?.to_string();
     let range_val = val
@@ -438,6 +440,7 @@ fn parse_locations_array(val: &Value) -> Result<Vec<LspLocation>> {
     Ok(out)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn parse_definition_result(val: &Value) -> Result<Vec<LspLocation>> {
     if val.is_null() {
         return Ok(Vec::new());

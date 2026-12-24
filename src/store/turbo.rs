@@ -788,6 +788,13 @@ impl StorageEngine for TurboStore {
         Ok(out)
     }
 
+    fn get_file(&self, id: FileId) -> Result<Option<FileMeta>> {
+        match self.get_chunked(&id_key(b"f:", id.0))? {
+            Some(raw) => Ok(Some(codec::decode_file_meta_prefix(&raw)?)),
+            None => Ok(None),
+        }
+    }
+
     fn get_file_by_path(&self, path: &str) -> Result<Option<FileMeta>> {
         let Some(pb_raw) = self.get_chunked(&path_bucket_key(path))? else {
             return Ok(None);
@@ -1798,6 +1805,22 @@ mod tests {
             let leaf_pos = map.rendered.find("src/leaf.rs").unwrap();
             assert!(hub_pos < leaf_pos);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn get_file_hit_and_miss() {
+        let dir = unique_temp_dir("get_file");
+        let mut store = TurboStore::open(&dir).unwrap();
+        let batch = sample_batch(7, "src/item.rs", 70, "item_fn", 700, "item", *b"ite");
+        let expected = batch.file.clone();
+        store.upsert_file_index(batch).unwrap();
+        store.flush().unwrap();
+
+        assert_eq!(store.get_file(FileId(7)).unwrap(), Some(expected));
+        assert_eq!(store.get_file(FileId(999)).unwrap(), None);
+
+        drop(store);
         let _ = fs::remove_dir_all(&dir);
     }
 }

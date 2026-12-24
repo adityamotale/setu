@@ -179,6 +179,7 @@ impl GraphEngine {
     }
 
     /// Evicts `symbol_ids` from session-level empty-result caches after file edits or deletes.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn invalidate_symbols(&mut self, symbol_ids: &[SymbolId]) {
         for id in symbol_ids {
             self.resolved_incoming.remove(id);
@@ -354,14 +355,13 @@ impl GraphEngine {
             store.flush()?;
         }
 
-        let file_map: HashMap<FileId, FileMeta> =
-            store.list_files()?.into_iter().map(|f| (f.id, f)).collect();
+        let mut file_cache: HashMap<FileId, Option<FileMeta>> = HashMap::new();
         let mut sym_cache: HashMap<SymbolId, Option<Symbol>> = HashMap::new();
 
         let (incoming, total_incoming) = if want_in {
             collect_neighbors(
                 store,
-                &file_map,
+                &mut file_cache,
                 &mut sym_cache,
                 target.id,
                 true,
@@ -375,7 +375,7 @@ impl GraphEngine {
         let (outgoing, total_outgoing) = if want_out {
             collect_neighbors(
                 store,
-                &file_map,
+                &mut file_cache,
                 &mut sym_cache,
                 target.id,
                 false,
@@ -458,7 +458,7 @@ fn map_location_to_symbol_id<S: StorageEngine>(
 
 fn hydrate_symbol<S: StorageEngine>(
     store: &S,
-    file_map: &HashMap<FileId, FileMeta>,
+    file_cache: &mut HashMap<FileId, Option<FileMeta>>,
     sym_cache: &mut HashMap<SymbolId, Option<Symbol>>,
     id: SymbolId,
     edge_kind: EdgeKind,
@@ -470,7 +470,10 @@ fn hydrate_symbol<S: StorageEngine>(
     let Some(Some(sym)) = sym_cache.get(&id) else {
         return Ok(None);
     };
-    let Some(file) = file_map.get(&sym.file_id) else {
+    if let std::collections::hash_map::Entry::Vacant(entry) = file_cache.entry(sym.file_id) {
+        entry.insert(store.get_file(sym.file_id)?);
+    }
+    let Some(Some(file)) = file_cache.get(&sym.file_id) else {
         return Ok(None);
     };
     Ok(Some(GraphNeighbor {
@@ -498,7 +501,7 @@ fn sort_neighbors(neighbors: &mut [GraphNeighbor]) {
 
 fn collect_neighbors<S: StorageEngine>(
     store: &S,
-    file_map: &HashMap<FileId, FileMeta>,
+    file_cache: &mut HashMap<FileId, Option<FileMeta>>,
     sym_cache: &mut HashMap<SymbolId, Option<Symbol>>,
     target_id: SymbolId,
     incoming: bool,
@@ -522,7 +525,7 @@ fn collect_neighbors<S: StorageEngine>(
 
     let mut d1_neighbors = Vec::with_capacity(dedup_d1.len());
     for (peer_id, kind) in dedup_d1 {
-        if let Some(neighbor) = hydrate_symbol(store, file_map, sym_cache, peer_id, kind, 1)? {
+        if let Some(neighbor) = hydrate_symbol(store, file_cache, sym_cache, peer_id, kind, 1)? {
             d1_neighbors.push(neighbor);
         }
     }
@@ -559,7 +562,7 @@ fn collect_neighbors<S: StorageEngine>(
 
     let mut d2_neighbors = Vec::with_capacity(dedup_d2.len());
     for (peer_id, kind) in dedup_d2 {
-        if let Some(neighbor) = hydrate_symbol(store, file_map, sym_cache, peer_id, kind, 2)? {
+        if let Some(neighbor) = hydrate_symbol(store, file_cache, sym_cache, peer_id, kind, 2)? {
             d2_neighbors.push(neighbor);
         }
     }

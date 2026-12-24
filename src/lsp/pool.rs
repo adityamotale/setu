@@ -127,6 +127,7 @@ impl LspPool {
     }
 
     /// Queries `textDocument/definition` for `file_path` at `pos`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn definition(
         &mut self,
         lang: Language,
@@ -208,6 +209,7 @@ impl LspPool {
     }
 
     /// Number of currently cached language server instances.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn active_server_count(&self) -> usize {
         self.servers.len()
     }

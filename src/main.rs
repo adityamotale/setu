@@ -6,7 +6,6 @@
 mod daemon;
 mod error;
 mod extract;
-#[cfg_attr(not(test), allow(dead_code))]
 mod graph;
 mod index;
 mod io;
@@ -149,6 +148,7 @@ fn run_smoke(args: &[OsString]) {
                     limit: 10,
                     scope: None,
                     path_prefix: None,
+                    include_tests: true,
                 }) {
                     Ok(hits) => hits,
                     Err(err) => {

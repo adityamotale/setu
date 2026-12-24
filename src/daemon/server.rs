@@ -9,6 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::error::Result;
+use crate::graph::GraphEngine;
+use crate::lsp::{LspPool, LspPoolConfig};
 use crate::mcp::{
     ControlOutcome, handle_control_method, handle_jsonrpc_line_with_sync, internal_error_line,
 };
@@ -18,6 +20,7 @@ use super::ipc::{LocalListener, LocalStream};
 use super::paths::RepoPaths;
 
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const LSP_REAP_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Runtime configuration for `run_daemon`.
 pub(crate) struct DaemonConfig {
@@ -27,6 +30,8 @@ pub(crate) struct DaemonConfig {
 
 struct DaemonState {
     workspace: Option<WorkspaceIndex>,
+    graph_engine: GraphEngine,
+    lsp_pool: LspPool,
     init_error: Option<String>,
     active_clients: usize,
     last_activity: Instant,
@@ -58,6 +63,8 @@ pub(crate) fn run_daemon(cfg: DaemonConfig) -> Result<()> {
     let shared: SharedState = Arc::new((
         Mutex::new(DaemonState {
             workspace: None,
+            graph_engine: GraphEngine::new(cfg.paths.repo_root.clone()),
+            lsp_pool: LspPool::new(cfg.paths.repo_root.clone(), LspPoolConfig::default()),
             init_error: None,
             active_clients: 0,
             last_activity: Instant::now(),
@@ -96,6 +103,7 @@ pub(crate) fn run_daemon(cfg: DaemonConfig) -> Result<()> {
         cvar.notify_all();
     });
 
+    let mut last_reap = Instant::now();
     loop {
         match listener.accept() {
             Ok(stream) => {
@@ -108,6 +116,16 @@ pub(crate) fn run_daemon(cfg: DaemonConfig) -> Result<()> {
                 thread::spawn(move || handle_client(stream, client_shared));
             }
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                if last_reap.elapsed() >= LSP_REAP_INTERVAL {
+                    let reaped = {
+                        let mut state = lock_state(&shared.0);
+                        state.lsp_pool.reap_idle()
+                    };
+                    if reaped > 0 {
+                        eprintln!("daemon reaped {reaped} idle LSP server(s)");
+                    }
+                    last_reap = Instant::now();
+                }
                 let is_idle = {
                     let state = lock_state(&shared.0);
                     state.active_clients == 0 && state.last_activity.elapsed() >= cfg.idle_timeout
@@ -126,6 +144,10 @@ pub(crate) fn run_daemon(cfg: DaemonConfig) -> Result<()> {
 
     listener.cleanup();
     let _ = init_handle.join();
+    {
+        let mut state = lock_state(&shared.0);
+        state.lsp_pool.shutdown_all();
+    }
     Ok(())
 }
 
@@ -188,10 +210,17 @@ fn dispatch_tool_call(shared: &SharedState, line: &str) -> String {
         return internal_error_line(line, format!("workspace init error: {err}"));
     }
 
-    let Some(workspace) = state.workspace.as_mut() else {
+    let DaemonState {
+        workspace,
+        graph_engine,
+        lsp_pool,
+        ..
+    } = &mut *state;
+
+    let Some(workspace) = workspace.as_mut() else {
         return internal_error_line(line, "workspace unavailable");
     };
 
-    handle_jsonrpc_line_with_sync(workspace, line, true)
+    handle_jsonrpc_line_with_sync(workspace, graph_engine, lsp_pool, line, true)
         .unwrap_or_else(|| internal_error_line(line, "missing tool response"))
 }

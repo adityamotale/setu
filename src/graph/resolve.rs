@@ -37,16 +37,12 @@ pub(crate) fn resolve_target_symbol<S: StorageEngine>(
             let sym = store
                 .get_symbol(id)?
                 .ok_or_else(|| SetuError::InvalidInput(format!("symbol id {} not found", id.0)))?;
-            let file = store
-                .list_files()?
-                .into_iter()
-                .find(|f| f.id == sym.file_id)
-                .ok_or_else(|| {
-                    SetuError::InvalidInput(format!(
-                        "file id {} for symbol {} not found",
-                        sym.file_id.0, id.0
-                    ))
-                })?;
+            let file = store.get_file(sym.file_id)?.ok_or_else(|| {
+                SetuError::InvalidInput(format!(
+                    "file id {} for symbol {} not found",
+                    sym.file_id.0, id.0
+                ))
+            })?;
             Ok((sym, file))
         }
         SymbolTarget::ByName { name, file_path } => {

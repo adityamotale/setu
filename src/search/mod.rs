@@ -394,6 +394,7 @@ mod tests {
                         limit: 10,
                         scope,
                         path_prefix: None,
+                        include_tests: true,
                     },
                 )
                 .unwrap();

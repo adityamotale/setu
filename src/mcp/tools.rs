@@ -2,17 +2,21 @@
 
 use serde_json::{Value, json};
 
+use crate::graph::resolve::SymbolTarget;
+use crate::graph::{GraphDirection, GraphEngine, GraphNeighbor, InspectRequest, InspectResult};
+use crate::lsp::LspPool;
 use crate::search::{
     AnchorSearchQuery, MatchTier, RepoMapRequest, ResolvedAnchorOwner, SymbolSearchQuery,
 };
-use crate::types::{AnchorScope, Language, SymbolKind};
+use crate::types::{AnchorScope, EdgeKind, Language, SymbolId, SymbolKind};
 use crate::workspace::WorkspaceIndex;
 
 const VALID_KINDS: &str = "function|method|struct|class|enum|trait|interface|type_alias|const|static|module|component|macro";
 const VALID_SCOPES: &str = "ui_text|i18n|route|config_env|error_msg|docs";
 const VALID_LANGUAGES: &str = "rust|python|javascript|typescript|html|css|dart|yaml|toml|json|sql|markdown|go|env|shell|svelte|vue|proto|c|cpp|makefile";
+const VALID_DIRECTIONS: &str = "both|incoming|outgoing";
 
-/// Returns compact MCP `tools/list` schema definitions for the 3 F1/anchored tools.
+/// Returns compact MCP `tools/list` schema definitions for all 4 Setu tools.
 pub(crate) fn tool_definitions() -> Value {
     json!([
         {
@@ -52,9 +56,26 @@ pub(crate) fn tool_definitions() -> Value {
                     "query": { "type": "string" },
                     "limit": { "type": "integer", "default": 10 },
                     "scope": { "type": "string", "description": VALID_SCOPES },
-                    "path_prefix": { "type": "string" }
+                    "path_prefix": { "type": "string" },
+                    "include_tests": { "type": "boolean", "default": true }
                 },
                 "required": ["query"]
+            }
+        },
+        {
+            "name": "inspect_symbol",
+            "description": "Returns compiler-accurate callers, callees, and references for a symbol using lazy LSP + persistent graph cache, with 1-based line numbers. Pass symbol_id (from search_symbols [sym:N]) or name (with optional file_path).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol_id": { "type": "integer", "description": "Compact symbol ID from search_symbols [sym:N]" },
+                    "name": { "type": "string", "description": "Symbol name or qualified name (required if symbol_id is omitted)" },
+                    "file_path": { "type": "string", "description": "Optional relative file path disambiguator when querying by name" },
+                    "direction": { "type": "string", "enum": ["both", "incoming", "outgoing"], "default": "both" },
+                    "depth": { "type": "integer", "minimum": 1, "maximum": 2, "default": 1 },
+                    "max_edges": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 },
+                    "force_refresh": { "type": "boolean", "default": false }
+                }
             }
         }
     ])
@@ -211,16 +232,192 @@ fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     }
 }
 
+fn optional_u32(args: &Value, key: &str) -> Result<Option<u32>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .map(Some)
+            .ok_or_else(|| format!("parameter '{key}' must be a u32 integer")),
+        Some(_) => Err(format!("parameter '{key}' must be an integer")),
+    }
+}
+
+fn parse_direction(raw: &str) -> Result<GraphDirection, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "both" => Ok(GraphDirection::Both),
+        "incoming" => Ok(GraphDirection::Incoming),
+        "outgoing" => Ok(GraphDirection::Outgoing),
+        other => Err(format!(
+            "invalid direction '{other}'; expected one of: {VALID_DIRECTIONS}"
+        )),
+    }
+}
+
+fn edge_kind_label(kind: EdgeKind) -> &'static str {
+    match kind {
+        EdgeKind::Calls => "calls",
+        EdgeKind::References => "references",
+        EdgeKind::Implements => "implements",
+        EdgeKind::Imports => "imports",
+        EdgeKind::TypeOf => "type_of",
+    }
+}
+
+struct ParsedInspectArgs<'a> {
+    target: SymbolTarget<'a>,
+    direction: GraphDirection,
+    depth: u8,
+    max_edges: usize,
+    force_refresh: bool,
+}
+
+fn parse_inspect_args(args: &Value) -> Result<ParsedInspectArgs<'_>, String> {
+    let symbol_id = optional_u32(args, "symbol_id")?;
+    let name = optional_str(args, "name")?;
+    let file_path = optional_str(args, "file_path")?;
+
+    let target = if let Some(id) = symbol_id {
+        SymbolTarget::ById(SymbolId(id))
+    } else if let Some(raw_name) = name {
+        let trimmed = raw_name.trim();
+        if trimmed.is_empty() {
+            return Err("invalid input: provide symbol_id or a non-empty name".to_string());
+        }
+        SymbolTarget::ByName {
+            name: trimmed,
+            file_path,
+        }
+    } else {
+        return Err("invalid input: provide symbol_id or a non-empty name".to_string());
+    };
+
+    let direction = match optional_str(args, "direction")? {
+        Some(raw) => parse_direction(raw)?,
+        None => GraphDirection::Both,
+    };
+    let depth_raw = optional_usize(args, "depth", 1)?;
+    let depth = u8::try_from(depth_raw.clamp(1, 2)).unwrap_or(1);
+    let max_edges = optional_usize(args, "max_edges", 20)?.clamp(1, 50);
+    let force_refresh = optional_bool(args, "force_refresh", false)?;
+
+    Ok(ParsedInspectArgs {
+        target,
+        direction,
+        depth,
+        max_edges,
+        force_refresh,
+    })
+}
+
+fn format_neighbor_line(n: &GraphNeighbor) -> String {
+    format!(
+        "  [sym:{}] {}:{}-{} ({}, d{}) {}",
+        n.symbol_id.0,
+        n.file_path,
+        n.start_line.saturating_add(1),
+        n.end_line.saturating_add(1),
+        edge_kind_label(n.edge_kind),
+        n.depth,
+        n.qualified_name
+    )
+}
+
+/// Formats an `InspectResult` with 1-based line numbers for compact MCP display.
+pub(crate) fn format_inspect_result(res: &InspectResult, direction: GraphDirection) -> String {
+    let source = if res.from_cache { "cache" } else { "lsp" };
+    let mut out = format!(
+        "[sym:{}] {} ({}) {}:{}-{} [{source}]",
+        res.target.id.0,
+        res.target.qualified_name,
+        kind_label(res.target.kind),
+        res.target_file_path,
+        res.target.start_line.saturating_add(1),
+        res.target.end_line.saturating_add(1),
+    );
+
+    if let Some(ref note) = res.lsp_note {
+        out.push_str(&format!("\nnote: {note}"));
+    }
+
+    if matches!(direction, GraphDirection::Both | GraphDirection::Incoming) {
+        out.push_str(&format!(
+            "\nIncoming ({}/{}):",
+            res.incoming.len(),
+            res.total_incoming
+        ));
+        if res.incoming.is_empty() {
+            out.push_str("\n  (none)");
+        } else {
+            for n in &res.incoming {
+                out.push('\n');
+                out.push_str(&format_neighbor_line(n));
+            }
+        }
+    }
+
+    if matches!(direction, GraphDirection::Both | GraphDirection::Outgoing) {
+        out.push_str(&format!(
+            "\nOutgoing ({}/{}):",
+            res.outgoing.len(),
+            res.total_outgoing
+        ));
+        if res.outgoing.is_empty() {
+            out.push_str("\n  (none)");
+        } else {
+            for n in &res.outgoing {
+                out.push('\n');
+                out.push_str(&format_neighbor_line(n));
+            }
+        }
+    }
+
+    out
+}
+
 /// Dispatches an MCP `tools/call` invocation to `workspace` and formats the result as a compact
 /// MCP `content` payload.
-pub(crate) fn call_tool(workspace: &WorkspaceIndex, name: &str, args: &Value) -> Value {
+pub(crate) fn call_tool(
+    workspace: &mut WorkspaceIndex,
+    graph: &mut GraphEngine,
+    lsp: &mut LspPool,
+    name: &str,
+    args: &Value,
+) -> Value {
     match name {
         "get_repo_map" => handle_get_repo_map(workspace, args),
         "search_symbols" => handle_search_symbols(workspace, args),
         "search_anchored" => handle_search_anchored(workspace, args),
+        "inspect_symbol" => handle_inspect_symbol(workspace, graph, lsp, args),
         other => tool_err(format!(
-            "unknown tool '{other}'; available tools: get_repo_map, search_symbols, search_anchored"
+            "unknown tool '{other}'; available tools: get_repo_map, search_symbols, search_anchored, inspect_symbol"
         )),
+    }
+}
+
+fn handle_inspect_symbol(
+    workspace: &mut WorkspaceIndex,
+    graph: &mut GraphEngine,
+    lsp: &mut LspPool,
+    args: &Value,
+) -> Value {
+    let parsed = match parse_inspect_args(args) {
+        Ok(p) => p,
+        Err(msg) => return tool_err(msg),
+    };
+
+    let req = InspectRequest {
+        target: parsed.target,
+        direction: parsed.direction,
+        depth: parsed.depth,
+        max_edges: parsed.max_edges,
+        force_refresh: parsed.force_refresh,
+    };
+
+    match workspace.inspect_symbol(graph, lsp, &req) {
+        Ok(res) => tool_ok(format_inspect_result(&res, parsed.direction)),
+        Err(err) => tool_err(err.to_string()),
     }
 }
 
@@ -369,12 +566,17 @@ fn handle_search_anchored(workspace: &WorkspaceIndex, args: &Value) -> Value {
         Ok(v) => v,
         Err(msg) => return tool_err(msg),
     };
+    let include_tests = match optional_bool(args, "include_tests", true) {
+        Ok(v) => v,
+        Err(msg) => return tool_err(msg),
+    };
 
     match workspace.search_anchored(&AnchorSearchQuery {
         query,
         limit,
         scope,
         path_prefix,
+        include_tests,
     }) {
         Ok(hits) => {
             if hits.is_empty() {
@@ -411,5 +613,117 @@ fn handle_search_anchored(workspace: &WorkspaceIndex, args: &Value) -> Value {
             tool_ok(out)
         }
         Err(err) => tool_err(err.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{FileId, Symbol};
+
+    #[test]
+    fn tool_definitions_exposes_all_four_tools() {
+        let defs = tool_definitions();
+        let arr = defs.as_array().unwrap();
+        assert_eq!(arr.len(), 4);
+        let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "get_repo_map",
+                "search_symbols",
+                "search_anchored",
+                "inspect_symbol"
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_inspect_args_validates_target_and_direction() {
+        assert!(parse_inspect_args(&json!({})).is_err());
+        assert!(parse_inspect_args(&json!({ "name": "   " })).is_err());
+        assert!(parse_inspect_args(&json!({ "name": "foo", "direction": "sideways" })).is_err());
+
+        let by_id_json = json!({
+            "symbol_id": 42,
+            "direction": "incoming",
+            "depth": 2,
+            "max_edges": 5,
+            "force_refresh": true
+        });
+        let by_id = parse_inspect_args(&by_id_json).unwrap();
+        assert_eq!(by_id.target, SymbolTarget::ById(SymbolId(42)));
+        assert_eq!(by_id.direction, GraphDirection::Incoming);
+        assert_eq!(by_id.depth, 2);
+        assert_eq!(by_id.max_edges, 5);
+        assert!(by_id.force_refresh);
+
+        let by_name_json = json!({
+            "name": "TurboStore",
+            "file_path": "src/store/turbo.rs"
+        });
+        let by_name = parse_inspect_args(&by_name_json).unwrap();
+        assert_eq!(
+            by_name.target,
+            SymbolTarget::ByName {
+                name: "TurboStore",
+                file_path: Some("src/store/turbo.rs")
+            }
+        );
+        assert_eq!(by_name.direction, GraphDirection::Both);
+        assert_eq!(by_name.depth, 1);
+        assert_eq!(by_name.max_edges, 20);
+        assert!(!by_name.force_refresh);
+    }
+
+    #[test]
+    fn format_inspect_result_uses_one_based_lines() {
+        let res = InspectResult {
+            target: Symbol {
+                id: SymbolId(7),
+                file_id: FileId(1),
+                name: "target".to_string(),
+                qualified_name: "app::target".to_string(),
+                kind: SymbolKind::Function,
+                start_line: 9,
+                end_line: 14,
+                start_byte: 0,
+                end_byte: 100,
+                signature: "fn target()".to_string(),
+                docstring: String::new(),
+                is_test: false,
+                is_public: true,
+            },
+            target_file_path: "src/app.rs".to_string(),
+            incoming: vec![GraphNeighbor {
+                symbol_id: SymbolId(3),
+                name: "caller".to_string(),
+                qualified_name: "app::caller".to_string(),
+                kind: SymbolKind::Function,
+                file_path: "src/main.rs".to_string(),
+                start_line: 0,
+                end_line: 4,
+                edge_kind: EdgeKind::Calls,
+                depth: 1,
+            }],
+            outgoing: Vec::new(),
+            total_incoming: 2,
+            total_outgoing: 0,
+            from_cache: true,
+            lsp_note: Some("partial hierarchy".to_string()),
+        };
+
+        let formatted = format_inspect_result(&res, GraphDirection::Both);
+        assert_eq!(
+            formatted,
+            concat!(
+                "[sym:7] app::target (function) src/app.rs:10-15 [cache]\n",
+                "note: partial hierarchy\n",
+                "Incoming (1/2):\n",
+                "  [sym:3] src/main.rs:1-5 (calls, d1) app::caller\n",
+                "Outgoing (0/0):\n",
+                "  (none)"
+            )
+        );
     }
 }

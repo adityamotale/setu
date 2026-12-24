@@ -9,8 +9,10 @@ use std::time::Instant;
 
 use crate::error::Result;
 use crate::extract;
+use crate::graph::{GraphEngine, InspectRequest, InspectResult};
 use crate::index;
 use crate::io;
+use crate::lsp::LspPool;
 use crate::search::{
     AnchorHit, AnchorSearchQuery, RepoMapRequest, RepoMapResult, SearchEngine, SymbolHit,
     SymbolSearchQuery,
@@ -30,6 +32,7 @@ pub(crate) struct SyncStats {
     pub(crate) removed: usize,
     pub(crate) unchanged: usize,
     pub(crate) elapsed_ms: u128,
+    pub(crate) removed_paths: Vec<String>,
 }
 
 /// Persistent workspace index pairing `TurboStore` with a warm in-RAM `SearchEngine`.
@@ -91,6 +94,7 @@ impl WorkspaceIndex {
                 self.store.remove_file(meta.id)?;
                 self.search.remove_file(meta.id, &old_sym_ids);
                 stats.removed += 1;
+                stats.removed_paths.push(meta.path.clone());
             }
         }
 
@@ -109,6 +113,7 @@ impl WorkspaceIndex {
                     self.store.remove_file(stored.id)?;
                     self.search.remove_file(stored.id, &old_sym_ids);
                     stats.removed += 1;
+                    stats.removed_paths.push(stored.path.clone());
                     continue;
                 };
 
@@ -259,6 +264,7 @@ impl WorkspaceIndex {
             removed: 0,
             unchanged: 0,
             elapsed_ms: start.elapsed().as_millis(),
+            removed_paths: Vec::new(),
         })
     }
 
@@ -359,8 +365,17 @@ impl WorkspaceIndex {
         self.search.get_repo_map(&self.store, req)
     }
 
+    /// Resolves a symbol's incoming/outgoing call and reference graph via `graph` and `lsp`.
+    pub(crate) fn inspect_symbol(
+        &mut self,
+        graph: &mut GraphEngine,
+        lsp: &mut LspPool,
+        req: &InspectRequest<'_>,
+    ) -> Result<InspectResult> {
+        graph.inspect_symbol(&mut self.store, lsp, req)
+    }
+
     /// Returns the canonical repository root path associated with this index.
-    #[allow(dead_code)]
     pub(crate) fn repo_root(&self) -> &Path {
         &self.repo_root
     }

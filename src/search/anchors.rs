@@ -13,6 +13,7 @@ use crate::types::{
     AnchorId, AnchorOwner, AnchorScope, FileId, FileMeta, Symbol, SymbolId, SymbolKind,
 };
 
+use super::repo_map::is_test_path;
 use super::symbols::normalize_path_prefix;
 
 const MIN_LIMIT: usize = 1;
@@ -25,6 +26,7 @@ pub(crate) struct AnchorSearchQuery<'a> {
     pub(crate) limit: usize,
     pub(crate) scope: Option<AnchorScope>,
     pub(crate) path_prefix: Option<&'a str>,
+    pub(crate) include_tests: bool,
 }
 
 /// Resolved owning symbol or structural descriptor for an anchor hit.
@@ -162,6 +164,36 @@ pub(crate) fn search_anchored<S: StorageEngine>(
             {
                 continue;
             }
+            if !req.include_tests && is_test_path(&file.path) {
+                continue;
+            }
+
+            let owner = match anchor.owner {
+                AnchorOwner::Symbol(sym_id) => {
+                    let cached = if let Some(entry) = symbol_cache.get(&sym_id) {
+                        entry.as_ref()
+                    } else {
+                        let fetched = store.get_symbol(sym_id)?;
+                        symbol_cache.insert(sym_id, fetched);
+                        symbol_cache.get(&sym_id).and_then(Option::as_ref)
+                    };
+                    if let Some(sym) = cached {
+                        if !req.include_tests && sym.is_test {
+                            continue;
+                        }
+                        ResolvedAnchorOwner::Symbol {
+                            symbol_id: sym.id,
+                            qualified_name: sym.qualified_name.clone(),
+                            kind: sym.kind,
+                            start_line: sym.start_line,
+                            end_line: sym.end_line,
+                        }
+                    } else {
+                        ResolvedAnchorOwner::Structural("unknown".to_string())
+                    }
+                }
+                AnchorOwner::Structural(tag) => ResolvedAnchorOwner::Structural(tag),
+            };
 
             let anchor_trimmed = anchor.text.trim();
             let anchor_lower = anchor_trimmed.to_lowercase();
@@ -189,30 +221,6 @@ pub(crate) fn search_anchored<S: StorageEngine>(
             let cent = file_centrality.get(&anchor.file_id).copied().unwrap_or(0.0);
             let raw = (match_bonus + bm25_score) * (1.0 + 0.20 * cent.clamp(0.0, 1.0));
             let score = if raw.is_finite() { raw } else { 0.0 };
-
-            let owner = match anchor.owner {
-                AnchorOwner::Symbol(sym_id) => {
-                    let cached = if let Some(entry) = symbol_cache.get(&sym_id) {
-                        entry.as_ref()
-                    } else {
-                        let fetched = store.get_symbol(sym_id)?;
-                        symbol_cache.insert(sym_id, fetched);
-                        symbol_cache.get(&sym_id).and_then(Option::as_ref)
-                    };
-                    if let Some(sym) = cached {
-                        ResolvedAnchorOwner::Symbol {
-                            symbol_id: sym.id,
-                            qualified_name: sym.qualified_name.clone(),
-                            kind: sym.kind,
-                            start_line: sym.start_line,
-                            end_line: sym.end_line,
-                        }
-                    } else {
-                        ResolvedAnchorOwner::Structural("unknown".to_string())
-                    }
-                }
-                AnchorOwner::Structural(tag) => ResolvedAnchorOwner::Structural(tag),
-            };
 
             hits.push(AnchorHit {
                 anchor_id: anchor.id,
@@ -376,6 +384,7 @@ mod tests {
                 limit: 10,
                 scope: Some(AnchorScope::UiText),
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -452,6 +461,7 @@ mod tests {
                 limit: 10,
                 scope: None,
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -501,6 +511,7 @@ mod tests {
                 limit: 10,
                 scope: None,
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -516,6 +527,7 @@ mod tests {
                 limit: 10,
                 scope: None,
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -574,6 +586,7 @@ mod tests {
                 limit: 10,
                 scope: Some(AnchorScope::Route),
                 path_prefix: Some("./api/"),
+                include_tests: true,
             },
         )
         .unwrap();
@@ -589,6 +602,7 @@ mod tests {
                 limit: 10,
                 scope: Some(AnchorScope::ErrorMsg),
                 path_prefix: Some("web/"),
+                include_tests: true,
             },
         )
         .unwrap();
@@ -605,6 +619,7 @@ mod tests {
                     limit: 10,
                     scope: None,
                     path_prefix: None,
+                    include_tests: true,
                 },
             )
             .unwrap();
@@ -620,6 +635,7 @@ mod tests {
                 limit: 0,
                 scope: None,
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -634,6 +650,7 @@ mod tests {
                 limit: 0,
                 scope: None,
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -681,6 +698,7 @@ mod tests {
                 limit: 10,
                 scope: Some(AnchorScope::ConfigEnv),
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -716,6 +734,7 @@ mod tests {
                 limit: 5,
                 scope: None,
                 path_prefix: None,
+                include_tests: true,
             },
         )
         .unwrap();
@@ -724,5 +743,81 @@ mod tests {
             hits[0].owner,
             ResolvedAnchorOwner::Structural("unknown".to_string())
         );
+    }
+
+    #[test]
+    fn include_tests_toggle_filters_test_paths_and_test_symbols() {
+        let mut test_sym = make_sym(2, 1, "test_billing_err", SymbolKind::Function, 1);
+        test_sym.is_test = true;
+        let (_g, store, files) = build_store(
+            "include_tests",
+            vec![
+                (
+                    make_file(0, "tests/billing_test.rs", Language::Rust),
+                    Vec::new(),
+                    vec![Anchor {
+                        id: AnchorId(1),
+                        file_id: FileId(0),
+                        owner: AnchorOwner::Structural("module".to_string()),
+                        scope: AnchorScope::ErrorMsg,
+                        text: "billing timeout occurred".to_string(),
+                        line: 4,
+                    }],
+                ),
+                (
+                    make_file(1, "src/billing.rs", Language::Rust),
+                    vec![make_sym(1, 1, "charge", SymbolKind::Function, 10), test_sym],
+                    vec![
+                        Anchor {
+                            id: AnchorId(2),
+                            file_id: FileId(1),
+                            owner: AnchorOwner::Symbol(SymbolId(2)),
+                            scope: AnchorScope::ErrorMsg,
+                            text: "billing timeout in unit test".to_string(),
+                            line: 2,
+                        },
+                        Anchor {
+                            id: AnchorId(3),
+                            file_id: FileId(1),
+                            owner: AnchorOwner::Symbol(SymbolId(1)),
+                            scope: AnchorScope::ErrorMsg,
+                            text: "billing timeout in prod".to_string(),
+                            line: 12,
+                        },
+                    ],
+                ),
+            ],
+        );
+
+        let all = search_anchored(
+            &store,
+            &files,
+            &HashMap::new(),
+            &AnchorSearchQuery {
+                query: "billing timeout",
+                limit: 10,
+                scope: Some(AnchorScope::ErrorMsg),
+                path_prefix: None,
+                include_tests: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(all.len(), 3);
+
+        let prod_only = search_anchored(
+            &store,
+            &files,
+            &HashMap::new(),
+            &AnchorSearchQuery {
+                query: "billing timeout",
+                limit: 10,
+                scope: Some(AnchorScope::ErrorMsg),
+                path_prefix: None,
+                include_tests: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(prod_only.len(), 1);
+        assert_eq!(prod_only[0].anchor_id, AnchorId(3));
     }
 }
