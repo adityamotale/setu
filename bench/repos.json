@@ -1,0 +1,52 @@
+{
+  "repos": [
+    {
+      "id": "setu",
+      "ecosystem": "Rust",
+      "url": null,
+      "path": ".",
+      "commit": "local",
+      "description": "Setu local Rust code-intelligence MCP server"
+    },
+    {
+      "id": "ripgrep",
+      "ecosystem": "Rust",
+      "url": "https://github.com/BurntSushi/ripgrep.git",
+      "path": "bench_repos/ripgrep",
+      "commit": "HEAD",
+      "description": "BurntSushi/ripgrep regex search tool"
+    },
+    {
+      "id": "fastapi",
+      "ecosystem": "Python",
+      "url": "https://github.com/fastapi/fastapi.git",
+      "path": "bench_repos/fastapi",
+      "commit": "HEAD",
+      "description": "FastAPI Python web framework"
+    },
+    {
+      "id": "excalidraw",
+      "ecosystem": "JS/TS/TSX/CSS/JSON/MD",
+      "url": "https://github.com/excalidraw/excalidraw.git",
+      "path": "bench_repos/excalidraw",
+      "commit": "HEAD",
+      "description": "Excalidraw virtual whiteboard app"
+    },
+    {
+      "id": "caddy",
+      "ecosystem": "Go",
+      "url": "https://github.com/caddyserver/caddy.git",
+      "path": "bench_repos/caddy",
+      "commit": "HEAD",
+      "description": "Caddy web server"
+    },
+    {
+      "id": "jq",
+      "ecosystem": "C/Headers/Make",
+      "url": "https://github.com/jqlang/jq.git",
+      "path": "bench_repos/jq",
+      "commit": "HEAD",
+      "description": "jq command-line JSON processor"
+    }
+  ]
+}

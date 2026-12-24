@@ -1,0 +1,105 @@
+{
+  "repo_id": "setu",
+  "queries": [
+    {
+      "id": "setu_exact_parse_inspect_args",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "parse_inspect_args" },
+      "rg_pattern": "fn parse_inspect_args",
+      "rg_fixed": true,
+      "expected_files": ["src/mcp/tools.rs"],
+      "expected_line_range": [265, 320]
+    },
+    {
+      "id": "setu_exact_run_smoke",
+      "category": "exact_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "run_smoke" },
+      "rg_pattern": "fn run_smoke",
+      "rg_fixed": true,
+      "expected_files": ["src/main.rs"],
+      "expected_line_range": [85, 195]
+    },
+    {
+      "id": "setu_prefix_parse_se",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "parse_se" },
+      "rg_pattern": "fn parse_se",
+      "rg_fixed": true,
+      "expected_files": ["src/main.rs"],
+      "expected_line_range": [40, 90]
+    },
+    {
+      "id": "setu_prefix_format_in",
+      "category": "prefix_symbol",
+      "tool": "search_symbols",
+      "args": { "query": "format_in" },
+      "rg_pattern": "fn format_in",
+      "rg_fixed": true,
+      "expected_files": ["src/mcp/tools.rs"],
+      "expected_line_range": [320, 385]
+    },
+    {
+      "id": "setu_nl_repo_map",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "repo map" },
+      "rg_pattern": "repo_map",
+      "rg_fixed": true,
+      "expected_files": ["src/mcp/tools.rs"],
+      "expected_line_range": [420, 460]
+    },
+    {
+      "id": "setu_nl_search_symbols",
+      "category": "nl_concept",
+      "tool": "search_symbols",
+      "args": { "query": "search symbols" },
+      "rg_pattern": "search_symbols",
+      "rg_fixed": true,
+      "expected_files": ["src/mcp/tools.rs"],
+      "expected_line_range": [455, 540]
+    },
+    {
+      "id": "setu_trigram_spect_ar",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "spect_ar" },
+      "rg_pattern": "spect_ar",
+      "rg_fixed": true,
+      "expected_files": ["src/mcp/tools.rs"],
+      "expected_line_range": [265, 320]
+    },
+    {
+      "id": "setu_trigram_or_daem",
+      "category": "trigram_substring",
+      "tool": "search_symbols",
+      "args": { "query": "or_daem" },
+      "rg_pattern": "or_daem",
+      "rg_fixed": true,
+      "expected_files": ["src/main.rs"],
+      "expected_line_range": [40, 90]
+    },
+    {
+      "id": "setu_anchor_missing_root_flag",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "missing required flag: --root", "scope": "error_msg" },
+      "rg_pattern": "missing required flag: --root",
+      "rg_fixed": true,
+      "expected_files": ["src/main.rs"],
+      "expected_line_range": [75, 90]
+    },
+    {
+      "id": "setu_anchor_latency_budgets_doc",
+      "category": "anchored",
+      "tool": "search_anchored",
+      "args": { "query": "Hard End-to-End Latency Budgets", "scope": "docs" },
+      "rg_pattern": "Hard End-to-End Latency Budgets",
+      "rg_fixed": true,
+      "expected_files": ["ARCHITECTURE.md"],
+      "expected_line_range": [30, 45]
+    }
+  ]
+}
