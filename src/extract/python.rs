@@ -7,9 +7,9 @@
 use tree_sitter::{Node, Parser};
 
 use crate::error::{Result, SetuError};
-use crate::extract::common::{extract_signature, node_text, path_is_test};
+use crate::extract::common::{extract_signature, node_text, path_is_test, push_anchor};
 use crate::traits::LanguageExtractor;
-use crate::types::{ExtractedFile, Language, RawSymbol, SymbolKind};
+use crate::types::{AnchorScope, ExtractedFile, Language, RawAnchor, RawSymbol, SymbolKind};
 
 pub(crate) struct PythonExtractor;
 
@@ -39,6 +39,7 @@ impl LanguageExtractor for PythonExtractor {
         };
 
         let mut symbols = Vec::new();
+        let mut anchors = Vec::new();
         let mut imports = Vec::new();
         let file_is_test = path_is_test(path);
 
@@ -46,25 +47,30 @@ impl LanguageExtractor for PythonExtractor {
             tree.root_node(),
             source,
             None,
+            None,
             file_is_test,
             &mut symbols,
+            &mut anchors,
             &mut imports,
         );
 
         Ok(ExtractedFile {
             symbols,
-            anchors: Vec::new(),
+            anchors,
             imports,
         })
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_node(
     node: Node<'_>,
     source: &[u8],
     class_name: Option<&str>,
+    owner_sym: Option<usize>,
     file_is_test: bool,
     symbols: &mut Vec<RawSymbol>,
+    anchors: &mut Vec<RawAnchor>,
     imports: &mut Vec<String>,
 ) {
     let kind = node.kind();
@@ -78,11 +84,31 @@ fn walk_node(
     }
 
     if kind == "decorated_definition" {
+        let mut decorators = Vec::new();
+        let mut target = None;
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            if child.kind() == "function_definition" || child.kind() == "class_definition" {
-                walk_node(child, source, class_name, file_is_test, symbols, imports);
+            if child.kind() == "decorator" {
+                decorators.push(child);
+            } else if child.kind() == "function_definition" || child.kind() == "class_definition" {
+                target = Some(child);
             }
+        }
+        let target_sym = target.map(|_| symbols.len());
+        if let Some(child) = target {
+            walk_node(
+                child,
+                source,
+                class_name,
+                owner_sym,
+                file_is_test,
+                symbols,
+                anchors,
+                imports,
+            );
+        }
+        for dec in decorators {
+            extract_decorator_route_anchor(dec, source, target_sym, anchors);
         }
         return;
     }
@@ -96,8 +122,9 @@ fn walk_node(
             Some(parent) if !parent.is_empty() && !name.is_empty() => format!("{parent}.{name}"),
             _ => name.to_string(),
         };
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
             let is_test = file_is_test || name.starts_with("test_");
+            let idx = symbols.len();
             symbols.push(build_symbol(
                 node,
                 source,
@@ -106,7 +133,10 @@ fn walk_node(
                 SymbolKind::Class,
                 is_test,
             ));
-        }
+            Some(idx)
+        } else {
+            owner_sym
+        };
         if let Some(body) = node.child_by_field_name("body") {
             let next_owner = if qualified.is_empty() {
                 class_name
@@ -115,7 +145,16 @@ fn walk_node(
             };
             let mut cursor = body.walk();
             for child in body.children(&mut cursor) {
-                walk_node(child, source, next_owner, file_is_test, symbols, imports);
+                walk_node(
+                    child,
+                    source,
+                    next_owner,
+                    next_sym,
+                    file_is_test,
+                    symbols,
+                    anchors,
+                    imports,
+                );
             }
         }
         return;
@@ -126,22 +165,181 @@ fn walk_node(
             .child_by_field_name("name")
             .map(|n| node_text(n, source))
             .unwrap_or("");
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
             let (sym_kind, qualified) = match class_name {
                 Some(owner) if !owner.is_empty() => (SymbolKind::Method, format!("{owner}.{name}")),
                 _ => (SymbolKind::Function, name.to_string()),
             };
             let is_test = file_is_test || name.starts_with("test_");
+            let idx = symbols.len();
             symbols.push(build_symbol(
                 node, source, name, qualified, sym_kind, is_test,
             ));
+            Some(idx)
+        } else {
+            owner_sym
+        };
+        if let Some(body) = node.child_by_field_name("body") {
+            walk_anchors(body, source, next_sym, anchors);
         }
+        return;
+    }
+
+    if matches!(kind, "expression_statement" | "raise_statement") {
+        walk_anchors(node, source, owner_sym, anchors);
         return;
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_node(child, source, class_name, file_is_test, symbols, imports);
+        walk_node(
+            child,
+            source,
+            class_name,
+            owner_sym,
+            file_is_test,
+            symbols,
+            anchors,
+            imports,
+        );
+    }
+}
+
+const PY_ROUTE_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "route"];
+
+fn extract_decorator_route_anchor(
+    dec_node: Node<'_>,
+    source: &[u8],
+    owner_sym: Option<usize>,
+    anchors: &mut Vec<RawAnchor>,
+) {
+    let Some(call) = dec_node.named_child(0) else {
+        return;
+    };
+    if call.kind() != "call" {
+        return;
+    }
+    let Some(func) = call.child_by_field_name("function") else {
+        return;
+    };
+    let is_route = if func.kind() == "attribute" {
+        func.child_by_field_name("attribute")
+            .is_some_and(|a| PY_ROUTE_METHODS.contains(&node_text(a, source)))
+    } else {
+        false
+    };
+    if !is_route {
+        return;
+    }
+    if let Some(args) = call.child_by_field_name("arguments")
+        && let Some(first) = args.named_child(0)
+        && first.kind() == "string"
+    {
+        let lit = strip_python_quotes(node_text(first, source));
+        if lit.starts_with('/') {
+            push_anchor(
+                anchors,
+                owner_sym,
+                AnchorScope::Route,
+                lit,
+                first.start_position().row as u32,
+            );
+        }
+    }
+}
+
+fn walk_anchors(
+    node: Node<'_>,
+    source: &[u8],
+    owner_sym: Option<usize>,
+    anchors: &mut Vec<RawAnchor>,
+) {
+    let kind = node.kind();
+
+    match kind {
+        "call" => {
+            if let Some(func) = node.child_by_field_name("function")
+                && let Some(args) = node.child_by_field_name("arguments")
+                && let Some(first) = args.named_child(0)
+                && first.kind() == "string"
+            {
+                let func_text = node_text(func, source);
+                let lit = strip_python_quotes(node_text(first, source));
+                let line = first.start_position().row as u32;
+                if (func_text == "path" || func_text.ends_with(".path")) && lit.starts_with('/') {
+                    push_anchor(anchors, owner_sym, AnchorScope::Route, lit, line);
+                } else if matches!(func_text, "os.getenv" | "os.environ.get") {
+                    push_anchor(anchors, owner_sym, AnchorScope::ConfigEnv, lit, line);
+                }
+            }
+        }
+        "subscript" => {
+            if let Some(val) = node.child_by_field_name("value")
+                && node_text(val, source) == "os.environ"
+                && let Some(sub) = node.child_by_field_name("subscript")
+                && sub.kind() == "string"
+            {
+                let key = strip_python_quotes(node_text(sub, source));
+                push_anchor(
+                    anchors,
+                    owner_sym,
+                    AnchorScope::ConfigEnv,
+                    key,
+                    sub.start_position().row as u32,
+                );
+                return;
+            }
+        }
+        "raise_statement" => {
+            if let Some(call) = node.named_child(0)
+                && call.kind() == "call"
+                && let Some(func) = call.child_by_field_name("function")
+                && let Some(args) = call.child_by_field_name("arguments")
+            {
+                let func_text = node_text(func, source);
+                let short = func_text.rsplit('.').next().unwrap_or(func_text);
+                if short == "HTTPException" {
+                    let mut cursor = args.walk();
+                    for arg in args.named_children(&mut cursor) {
+                        if arg.kind() == "keyword_argument"
+                            && let Some(name) = arg.child_by_field_name("name")
+                            && node_text(name, source) == "detail"
+                            && let Some(val) = arg.child_by_field_name("value")
+                            && val.kind() == "string"
+                        {
+                            let msg = strip_python_quotes(node_text(val, source));
+                            push_anchor(
+                                anchors,
+                                owner_sym,
+                                AnchorScope::ErrorMsg,
+                                msg,
+                                val.start_position().row as u32,
+                            );
+                            break;
+                        }
+                    }
+                } else if short.ends_with("Error")
+                    && let Some(first) = args.named_child(0)
+                    && first.kind() == "string"
+                {
+                    let msg = strip_python_quotes(node_text(first, source));
+                    push_anchor(
+                        anchors,
+                        owner_sym,
+                        AnchorScope::ErrorMsg,
+                        msg,
+                        first.start_position().row as u32,
+                    );
+                }
+            }
+            return;
+        }
+        _ => {}
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        walk_anchors(child, source, owner_sym, anchors);
     }
 }
 
@@ -222,7 +420,7 @@ fn strip_python_quotes(raw: &str) -> &str {
 mod tests {
     use super::PythonExtractor;
     use crate::traits::LanguageExtractor;
-    use crate::types::SymbolKind;
+    use crate::types::{AnchorScope, RawAnchorOwner, SymbolKind};
 
     #[test]
     fn extracts_python_classes_methods_decorators_and_docstrings() {
@@ -338,5 +536,81 @@ class Outer:
             .find(|s| s.name == "run")
             .expect("run");
         assert_eq!(run.qualified_name, "Outer.Inner.run");
+    }
+
+    #[test]
+    fn extracts_high_signal_python_anchors_and_rejects_ordinary_strings() {
+        let src = r#"
+@app.get("/api/orders")
+def get_orders():
+    plain = "just a normal string"
+    db = os.getenv("DATABASE_URL")
+    secret = os.environ["SECRET_KEY"]
+    if not db or not secret:
+        raise RuntimeError("missing order config")
+    raise HTTPException(status_code=404, detail="order not found")
+
+def urls():
+    path("/healthz", health_view)
+"#;
+        let extracted = PythonExtractor
+            .extract("app/orders.py", src.as_bytes())
+            .expect("python anchor extract");
+
+        let orders_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "get_orders")
+            .expect("get_orders");
+        let urls_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "urls")
+            .expect("urls");
+
+        let has = |scope: AnchorScope, text: &str, owner: RawAnchorOwner| {
+            extracted
+                .anchors
+                .iter()
+                .any(|a| a.scope == scope && a.text == text && a.owner == owner)
+        };
+
+        assert!(has(
+            AnchorScope::Route,
+            "/api/orders",
+            RawAnchorOwner::SymbolIndex(orders_idx)
+        ));
+        assert!(has(
+            AnchorScope::ConfigEnv,
+            "DATABASE_URL",
+            RawAnchorOwner::SymbolIndex(orders_idx)
+        ));
+        assert!(has(
+            AnchorScope::ConfigEnv,
+            "SECRET_KEY",
+            RawAnchorOwner::SymbolIndex(orders_idx)
+        ));
+        assert!(has(
+            AnchorScope::ErrorMsg,
+            "missing order config",
+            RawAnchorOwner::SymbolIndex(orders_idx)
+        ));
+        assert!(has(
+            AnchorScope::ErrorMsg,
+            "order not found",
+            RawAnchorOwner::SymbolIndex(orders_idx)
+        ));
+        assert!(has(
+            AnchorScope::Route,
+            "/healthz",
+            RawAnchorOwner::SymbolIndex(urls_idx)
+        ));
+
+        assert!(
+            !extracted
+                .anchors
+                .iter()
+                .any(|a| a.text.contains("just a normal string"))
+        );
     }
 }

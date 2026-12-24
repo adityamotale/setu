@@ -7,9 +7,11 @@
 use tree_sitter::{Node, Parser};
 
 use crate::error::{Result, SetuError};
-use crate::extract::common::{extract_signature, node_text, path_is_test};
+use crate::extract::common::{
+    extract_signature, node_text, path_is_test, push_anchor, strip_quotes,
+};
 use crate::traits::LanguageExtractor;
-use crate::types::{ExtractedFile, Language, RawSymbol, SymbolKind};
+use crate::types::{AnchorScope, ExtractedFile, Language, RawAnchor, RawSymbol, SymbolKind};
 
 pub(crate) struct JsExtractor;
 pub(crate) struct TsExtractor;
@@ -55,6 +57,7 @@ struct WalkCtx<'a> {
     file_is_test: bool,
     is_jsx_like: bool,
     symbols: &'a mut Vec<RawSymbol>,
+    anchors: &'a mut Vec<RawAnchor>,
     imports: &'a mut Vec<String>,
 }
 
@@ -79,6 +82,7 @@ fn extract_with_language(
     };
 
     let mut symbols = Vec::new();
+    let mut anchors = Vec::new();
     let mut imports = Vec::new();
     let ext = std::path::Path::new(path)
         .extension()
@@ -89,19 +93,26 @@ fn extract_with_language(
         is_jsx_like: ext
             .is_some_and(|s| s.eq_ignore_ascii_case("jsx") || s.eq_ignore_ascii_case("tsx")),
         symbols: &mut symbols,
+        anchors: &mut anchors,
         imports: &mut imports,
     };
 
-    walk_node(tree.root_node(), None, false, &mut ctx);
+    walk_node(tree.root_node(), None, None, false, &mut ctx);
 
     Ok(ExtractedFile {
         symbols,
-        anchors: Vec::new(),
+        anchors,
         imports,
     })
 }
 
-fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &mut WalkCtx<'_>) {
+fn walk_node(
+    node: Node<'_>,
+    class_name: Option<&str>,
+    owner_sym: Option<usize>,
+    is_exported: bool,
+    ctx: &mut WalkCtx<'_>,
+) {
     let source = ctx.source;
     let kind = node.kind();
 
@@ -120,7 +131,7 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
     if kind == "export_statement" {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            walk_node(child, class_name, true, ctx);
+            walk_node(child, class_name, owner_sym, true, ctx);
         }
         return;
     }
@@ -134,7 +145,8 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
             Some(parent) if !parent.is_empty() && !name.is_empty() => format!("{parent}.{name}"),
             _ => name.to_string(),
         };
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
+            let idx = ctx.symbols.len();
             ctx.symbols.push(build_symbol(
                 node,
                 source,
@@ -144,7 +156,10 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
                 is_exported,
                 ctx.file_is_test,
             ));
-        }
+            Some(idx)
+        } else {
+            owner_sym
+        };
         if let Some(body) = node.child_by_field_name("body") {
             let next_owner = if qualified.is_empty() {
                 class_name
@@ -153,7 +168,7 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
             };
             let mut cursor = body.walk();
             for child in body.children(&mut cursor) {
-                walk_node(child, next_owner, false, ctx);
+                walk_node(child, next_owner, next_sym, false, ctx);
             }
         }
         return;
@@ -164,11 +179,12 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
             .child_by_field_name("name")
             .map(|n| node_text(n, source))
             .unwrap_or("");
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
             let qualified = match class_name {
                 Some(owner) if !owner.is_empty() => format!("{owner}.{name}"),
                 _ => name.to_string(),
             };
+            let idx = ctx.symbols.len();
             ctx.symbols.push(build_symbol(
                 node,
                 source,
@@ -178,6 +194,12 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
                 false,
                 ctx.file_is_test,
             ));
+            Some(idx)
+        } else {
+            owner_sym
+        };
+        if let Some(body) = node.child_by_field_name("body") {
+            walk_anchors(body, next_sym, ctx);
         }
         return;
     }
@@ -192,19 +214,21 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
                 continue;
             };
             if val.kind() != "arrow_function" && val.kind() != "function_expression" {
+                walk_anchors(val, owner_sym, ctx);
                 continue;
             }
             let name = child
                 .child_by_field_name("name")
                 .map(|n| node_text(n, source))
                 .unwrap_or("");
-            if !name.is_empty() {
+            let next_sym = if !name.is_empty() {
                 let starts_upper = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
                 let sym_kind = if ctx.is_jsx_like && starts_upper {
                     SymbolKind::Component
                 } else {
                     SymbolKind::Function
                 };
+                let idx = ctx.symbols.len();
                 ctx.symbols.push(build_symbol(
                     node,
                     source,
@@ -214,7 +238,11 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
                     is_exported,
                     ctx.file_is_test,
                 ));
-            }
+                Some(idx)
+            } else {
+                owner_sym
+            };
+            walk_anchors(val, next_sym, ctx);
         }
         return;
     }
@@ -232,7 +260,8 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
             .child_by_field_name("name")
             .map(|n| node_text(n, source))
             .unwrap_or("");
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
+            let idx = ctx.symbols.len();
             ctx.symbols.push(build_symbol(
                 node,
                 source,
@@ -242,14 +271,194 @@ fn walk_node(node: Node<'_>, class_name: Option<&str>, is_exported: bool, ctx: &
                 is_exported,
                 ctx.file_is_test,
             ));
+            Some(idx)
+        } else {
+            owner_sym
+        };
+        if sym_kind == SymbolKind::Function
+            && let Some(body) = node.child_by_field_name("body")
+        {
+            walk_anchors(body, next_sym, ctx);
         }
+        return;
+    }
+
+    if matches!(
+        kind,
+        "expression_statement" | "return_statement" | "throw_statement" | "jsx_element"
+    ) {
+        walk_anchors(node, owner_sym, ctx);
         return;
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_node(child, class_name, false, ctx);
+        walk_node(child, class_name, owner_sym, false, ctx);
     }
+}
+
+const UI_ATTRS: &[&str] = &[
+    "label",
+    "placeholder",
+    "title",
+    "alt",
+    "aria-label",
+    "helperText",
+    "emptyText",
+];
+
+const ROUTE_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "route", "use"];
+
+fn walk_anchors(node: Node<'_>, owner_sym: Option<usize>, ctx: &mut WalkCtx<'_>) {
+    let source = ctx.source;
+    let kind = node.kind();
+
+    match kind {
+        "jsx_text" => {
+            let text = node_text(node, source);
+            push_anchor(
+                ctx.anchors,
+                owner_sym,
+                AnchorScope::UiText,
+                text,
+                node.start_position().row as u32,
+            );
+            return;
+        }
+        "jsx_attribute" => {
+            let attr_name = node
+                .named_child(0)
+                .map(|n| node_text(n, source))
+                .unwrap_or("");
+            if UI_ATTRS.contains(&attr_name)
+                && let Some(val) = node.named_child(1)
+                && let Some(lit) = extract_jsx_attr_string(val, source)
+            {
+                push_anchor(
+                    ctx.anchors,
+                    owner_sym,
+                    AnchorScope::UiText,
+                    lit,
+                    val.start_position().row as u32,
+                );
+            }
+            return;
+        }
+        "call_expression" => {
+            if let Some(func) = node.child_by_field_name("function")
+                && func.kind() == "member_expression"
+                && let Some(prop) = func.child_by_field_name("property")
+                && ROUTE_METHODS.contains(&node_text(prop, source))
+                && let Some(args) = node.child_by_field_name("arguments")
+                && let Some(first) = args.named_child(0)
+                && first.kind() == "string"
+            {
+                let lit = strip_quotes(node_text(first, source));
+                if lit.starts_with('/') {
+                    push_anchor(
+                        ctx.anchors,
+                        owner_sym,
+                        AnchorScope::Route,
+                        lit,
+                        first.start_position().row as u32,
+                    );
+                }
+            }
+        }
+        "pair" => {
+            if let Some(key) = node.child_by_field_name("key")
+                && strip_quotes(node_text(key, source)) == "path"
+                && let Some(val) = node.child_by_field_name("value")
+                && val.kind() == "string"
+            {
+                let lit = strip_quotes(node_text(val, source));
+                if lit.starts_with('/') {
+                    push_anchor(
+                        ctx.anchors,
+                        owner_sym,
+                        AnchorScope::Route,
+                        lit,
+                        val.start_position().row as u32,
+                    );
+                }
+            }
+        }
+        "member_expression" => {
+            if let Some(obj) = node.child_by_field_name("object")
+                && is_env_object(obj, source)
+                && let Some(prop) = node.child_by_field_name("property")
+            {
+                let key = node_text(prop, source);
+                push_anchor(
+                    ctx.anchors,
+                    owner_sym,
+                    AnchorScope::ConfigEnv,
+                    key,
+                    prop.start_position().row as u32,
+                );
+                return;
+            }
+        }
+        "subscript_expression" => {
+            if let Some(obj) = node.child_by_field_name("object")
+                && is_env_object(obj, source)
+                && let Some(idx) = node.child_by_field_name("index")
+                && idx.kind() == "string"
+            {
+                let key = strip_quotes(node_text(idx, source));
+                push_anchor(
+                    ctx.anchors,
+                    owner_sym,
+                    AnchorScope::ConfigEnv,
+                    key,
+                    idx.start_position().row as u32,
+                );
+                return;
+            }
+        }
+        "new_expression" => {
+            if let Some(ctor) = node.child_by_field_name("constructor")
+                && node_text(ctor, source).ends_with("Error")
+                && let Some(args) = node.child_by_field_name("arguments")
+                && let Some(first) = args.named_child(0)
+                && first.kind() == "string"
+            {
+                let msg = strip_quotes(node_text(first, source));
+                push_anchor(
+                    ctx.anchors,
+                    owner_sym,
+                    AnchorScope::ErrorMsg,
+                    msg,
+                    first.start_position().row as u32,
+                );
+            }
+        }
+        _ => {}
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        walk_anchors(child, owner_sym, ctx);
+    }
+}
+
+fn extract_jsx_attr_string<'a>(val: Node<'_>, source: &'a [u8]) -> Option<&'a str> {
+    if val.kind() == "string" {
+        return Some(strip_quotes(node_text(val, source)));
+    }
+    if val.kind() == "jsx_expression"
+        && let Some(inner) = val.named_child(0)
+        && inner.kind() == "string"
+    {
+        return Some(strip_quotes(node_text(inner, source)));
+    }
+    None
+}
+
+fn is_env_object(node: Node<'_>, source: &[u8]) -> bool {
+    let text = node_text(node, source);
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    compact == "process.env" || compact == "import.meta.env"
 }
 
 fn build_symbol(
@@ -306,7 +515,7 @@ fn extract_jsdoc(node: Node<'_>, source: &[u8]) -> String {
 mod tests {
     use super::{JsExtractor, TsExtractor};
     use crate::traits::LanguageExtractor;
-    use crate::types::SymbolKind;
+    use crate::types::{AnchorScope, RawAnchorOwner, SymbolKind};
 
     #[test]
     fn extracts_ts_tsx_symbols_components_and_jsdoc() {
@@ -422,5 +631,108 @@ class Outer {
             .expect("helper");
         assert!(!helper.is_public);
         assert_eq!(helper.kind, SymbolKind::Function);
+    }
+
+    #[test]
+    fn extracts_high_signal_anchors_and_rejects_ordinary_strings() {
+        let src = r#"
+const plain = "hello world";
+console.log("debug log");
+export const BillingCard = () => {
+  const apiUrl = process.env.API_URL;
+  const token = process.env["AUTH_TOKEN"];
+  const mode = import.meta.env.VITE_MODE;
+  if (!token) {
+    throw new AuthError("missing session token");
+  }
+  return (
+    <div className="card-root" aria-label="Billing summary">
+      <h2>Total Revenue</h2>
+      <input placeholder="Search invoices" label={"Filter"} />
+    </div>
+  );
+};
+export function registerRoutes(app) {
+  app.get("/api/billing", () => {});
+  return { path: "/healthz" };
+}
+"#;
+        let extracted = TsExtractor
+            .extract("src/BillingCard.tsx", src.as_bytes())
+            .expect("tsx anchor extract");
+
+        let card_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "BillingCard")
+            .expect("BillingCard");
+        let routes_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "registerRoutes")
+            .expect("registerRoutes");
+
+        let has = |scope: AnchorScope, text: &str, owner: RawAnchorOwner| {
+            extracted
+                .anchors
+                .iter()
+                .any(|a| a.scope == scope && a.text == text && a.owner == owner)
+        };
+
+        assert!(has(
+            AnchorScope::UiText,
+            "Total Revenue",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::UiText,
+            "Billing summary",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::UiText,
+            "Search invoices",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::UiText,
+            "Filter",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::ConfigEnv,
+            "API_URL",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::ConfigEnv,
+            "AUTH_TOKEN",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::ConfigEnv,
+            "VITE_MODE",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::ErrorMsg,
+            "missing session token",
+            RawAnchorOwner::SymbolIndex(card_idx)
+        ));
+        assert!(has(
+            AnchorScope::Route,
+            "/api/billing",
+            RawAnchorOwner::SymbolIndex(routes_idx)
+        ));
+        assert!(has(
+            AnchorScope::Route,
+            "/healthz",
+            RawAnchorOwner::SymbolIndex(routes_idx)
+        ));
+
+        // Negative checks: plain strings, logs, and className must not be indexed.
+        assert!(!extracted.anchors.iter().any(|a| a.text == "hello world"));
+        assert!(!extracted.anchors.iter().any(|a| a.text == "debug log"));
+        assert!(!extracted.anchors.iter().any(|a| a.text == "card-root"));
     }
 }

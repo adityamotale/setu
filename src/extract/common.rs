@@ -4,6 +4,8 @@
 
 use tree_sitter::Node;
 
+use crate::types::{AnchorScope, RawAnchor, RawAnchorOwner};
+
 /// Returns the UTF-8 text covered by `node`, or `""` on invalid bounds or non-UTF-8 bytes.
 pub(crate) fn node_text<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
     let start = node.start_byte();
@@ -16,6 +18,73 @@ pub(crate) fn node_text<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
 
 const MAX_SIGNATURE_SCAN_BYTES: usize = 0x400;
 const MAX_SIGNATURE_CHARS: usize = 200;
+pub(crate) const MAX_ANCHOR_CHARS: usize = 240;
+
+/// Normalizes whitespace and caps anchor text to `MAX_ANCHOR_CHARS` (UTF-8 safe).
+///
+/// Returns `None` if the text is empty or contains no alphanumeric characters.
+pub(crate) fn clean_anchor_text(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len().min(MAX_ANCHOR_CHARS));
+    let mut prev_space = false;
+    let mut char_count = 0usize;
+
+    for ch in raw.chars() {
+        if ch.is_whitespace() {
+            if !out.is_empty() && !prev_space {
+                out.push(' ');
+                prev_space = true;
+                char_count += 1;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+            char_count += 1;
+        }
+        if char_count >= MAX_ANCHOR_CHARS {
+            break;
+        }
+    }
+
+    let trimmed = out.trim_end();
+    if trimmed.is_empty() || !trimmed.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Strips a single layer of matching surrounding quotes (`"`, `'`, or `` ` ``).
+pub(crate) fn strip_quotes(raw: &str) -> &str {
+    let t = raw.trim();
+    for q in ['"', '\'', '`'] {
+        if let Some(inner) = t.strip_prefix(q).and_then(|s| s.strip_suffix(q)) {
+            return inner;
+        }
+    }
+    t
+}
+
+/// Appends a cleaned `RawAnchor` owned by `owner_sym` (or structural `"module"` at top level).
+pub(crate) fn push_anchor(
+    anchors: &mut Vec<RawAnchor>,
+    owner_sym: Option<usize>,
+    scope: AnchorScope,
+    raw: &str,
+    line: u32,
+) {
+    let Some(text) = clean_anchor_text(raw) else {
+        return;
+    };
+    let owner = match owner_sym {
+        Some(idx) => RawAnchorOwner::SymbolIndex(idx),
+        None => RawAnchorOwner::Structural("module".to_string()),
+    };
+    anchors.push(RawAnchor {
+        owner,
+        scope,
+        text,
+        line,
+    });
+}
 
 pub(crate) fn extract_signature(node: Node<'_>, source: &[u8], body_delimiters: &[u8]) -> String {
     let start = node.start_byte();

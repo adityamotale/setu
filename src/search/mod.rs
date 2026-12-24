@@ -4,6 +4,7 @@
 //! `SearchEngine` caches `FileId -> FileMeta` and optional file centrality scores in memory so
 //! hot queries avoid scanning `list_files()` per request.
 
+mod anchors;
 mod prefix;
 mod repo_map;
 mod symbols;
@@ -14,6 +15,8 @@ use crate::error::Result;
 use crate::traits::StorageEngine;
 use crate::types::{FileId, FileMeta, Symbol, SymbolId};
 
+#[allow(unused_imports)]
+pub(crate) use anchors::{AnchorHit, AnchorSearchQuery, ResolvedAnchorOwner};
 #[allow(unused_imports)]
 pub(crate) use prefix::{PrefixEntry, PrefixIndex};
 #[allow(unused_imports)]
@@ -64,6 +67,15 @@ impl SearchEngine {
         )
     }
 
+    /// Executes an AST-scoped anchor search against `store`.
+    pub(crate) fn search_anchored<S: StorageEngine>(
+        &self,
+        store: &S,
+        req: &AnchorSearchQuery<'_>,
+    ) -> Result<Vec<AnchorHit>> {
+        anchors::search_anchored(store, &self.files, &self.file_centrality, req)
+    }
+
     /// Renders a centrality-ranked AST skeleton within `req.max_tokens`.
     pub(crate) fn get_repo_map<S: StorageEngine>(
         &self,
@@ -105,7 +117,9 @@ mod tests {
     use crate::index;
     use crate::io;
     use crate::store::TurboStore;
-    use crate::types::{Anchor, AnchorId, AnchorOwner, FileIndexBatch, RawAnchorOwner};
+    use crate::types::{
+        Anchor, AnchorId, AnchorOwner, AnchorScope, FileIndexBatch, RawAnchorOwner,
+    };
 
     struct TempDirGuard(PathBuf);
 
@@ -148,7 +162,8 @@ mod tests {
                 s.push_str(&format!(
                     "/// Doc for {h} item {k} in module {i}.\n\
                      pub fn {h}_{i}_{k}(input: &str) -> Result<usize, &'static str> {{\n\
-                     \x20   if input.is_empty() {{ return Err(\"invalid config error_{i}_{k}\"); }}\n\
+                     \x20   let _cfg = std::env::var(\"APP_ENV_{i}\");\n\
+                     \x20   if input.is_empty() {{ bail!(\"invalid config error_{i}_{k}\"); }}\n\
                      \x20   Ok(input.len() + {k})\n\
                      }}\n"
                 ));
@@ -169,7 +184,7 @@ mod tests {
                 s.push_str(&format!(
                     "/** Render component {h} {k} for view {i} */\n\
                      export function {h}_{i}_{k}(props: {{ label: string }}) {{\n\
-                     \x20 return <div data-route=\"/api/v1/item_{i}_{k}\">{{props.label}} ui_{i}_{k}</div>;\n\
+                     \x20 return <div aria-label=\"Route {i} {k}\">{{props.label}} ui_{i}_{k}</div>;\n\
                      }}\n"
                 ));
             }
@@ -352,6 +367,36 @@ mod tests {
         let search_p50_us = latencies_us[50];
         let search_p95_us = latencies_us[95];
 
+        let anchor_queries: [(&str, Option<AnchorScope>); 6] = [
+            ("Heading handler", Some(AnchorScope::UiText)),
+            ("invalid config", Some(AnchorScope::ErrorMsg)),
+            ("APP_ENV_42", Some(AnchorScope::ConfigEnv)),
+            ("Content page_12_1", None),
+            ("Route 15", Some(AnchorScope::UiText)),
+            ("ui_10_0", None),
+        ];
+        let mut anchor_latencies_us = Vec::with_capacity(100);
+        for i in 0..100usize {
+            let (q, scope) = anchor_queries[i % anchor_queries.len()];
+            let t = Instant::now();
+            let hits = engine
+                .search_anchored(
+                    &store,
+                    &AnchorSearchQuery {
+                        query: q,
+                        limit: 10,
+                        scope,
+                        path_prefix: None,
+                    },
+                )
+                .unwrap();
+            anchor_latencies_us.push(t.elapsed().as_micros());
+            assert!(!hits.is_empty(), "expected anchor hits for query '{q}'");
+        }
+        anchor_latencies_us.sort_unstable();
+        let anchor_p50_us = anchor_latencies_us[50];
+        let anchor_p95_us = anchor_latencies_us[95];
+
         let map_t = Instant::now();
         let map = engine
             .get_repo_map(
@@ -368,10 +413,12 @@ mod tests {
         assert!(map.files_included > 0);
 
         eprintln!(
-            "query_latency_2000_files: symbols={next_sym_id}\n\
+            "query_latency_2000_files: symbols={next_sym_id} anchors={next_anc_id}\n\
              \x20 prefix_build_ms={prefix_build_ms}\n\
              \x20 search_p50_us={search_p50_us}\n\
              \x20 search_p95_us={search_p95_us}\n\
+             \x20 anchor_p50_us={anchor_p50_us}\n\
+             \x20 anchor_p95_us={anchor_p95_us}\n\
              \x20 repo_map_us={repo_map_us}\n\
              \x20 repo_map_files={} repo_map_tokens={}",
             map.files_included, map.estimated_tokens
@@ -382,6 +429,10 @@ mod tests {
             assert!(
                 search_p95_us < 5_000,
                 "search_symbols p95 exceeded 5ms budget: {search_p95_us} us"
+            );
+            assert!(
+                anchor_p95_us < 5_000,
+                "search_anchored p95 exceeded 5ms budget: {anchor_p95_us} us"
             );
             assert!(
                 repo_map_us < 10_000,

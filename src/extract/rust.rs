@@ -7,9 +7,11 @@
 use tree_sitter::{Node, Parser};
 
 use crate::error::{Result, SetuError};
-use crate::extract::common::{extract_signature, node_text, path_is_test};
+use crate::extract::common::{
+    extract_signature, node_text, path_is_test, push_anchor, strip_quotes,
+};
 use crate::traits::LanguageExtractor;
-use crate::types::{ExtractedFile, Language, RawSymbol, SymbolKind};
+use crate::types::{AnchorScope, ExtractedFile, Language, RawAnchor, RawSymbol, SymbolKind};
 
 pub(crate) struct RustExtractor;
 
@@ -39,6 +41,7 @@ impl LanguageExtractor for RustExtractor {
         };
 
         let mut symbols = Vec::new();
+        let mut anchors = Vec::new();
         let mut imports = Vec::new();
         let file_is_test = path_is_test(path);
 
@@ -46,25 +49,30 @@ impl LanguageExtractor for RustExtractor {
             tree.root_node(),
             source,
             None,
+            None,
             file_is_test,
             &mut symbols,
+            &mut anchors,
             &mut imports,
         );
 
         Ok(ExtractedFile {
             symbols,
-            anchors: Vec::new(),
+            anchors,
             imports,
         })
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_node(
     node: Node<'_>,
     source: &[u8],
     container: Option<&str>,
+    owner_sym: Option<usize>,
     in_test_mod: bool,
     symbols: &mut Vec<RawSymbol>,
+    anchors: &mut Vec<RawAnchor>,
     imports: &mut Vec<String>,
 ) {
     let kind = node.kind();
@@ -85,7 +93,16 @@ fn walk_node(
         let next_container = type_name.as_deref().or(container);
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            walk_node(child, source, next_container, in_test_mod, symbols, imports);
+            walk_node(
+                child,
+                source,
+                next_container,
+                owner_sym,
+                in_test_mod,
+                symbols,
+                anchors,
+                imports,
+            );
         }
         return;
     }
@@ -95,7 +112,8 @@ fn walk_node(
             .child_by_field_name("name")
             .map(|n| node_text(n, source))
             .unwrap_or("");
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
+            let idx = symbols.len();
             symbols.push(build_symbol(
                 node,
                 source,
@@ -104,13 +122,25 @@ fn walk_node(
                 SymbolKind::Trait,
                 in_test_mod || has_test_attr(node, source),
             ));
-        }
+            Some(idx)
+        } else {
+            owner_sym
+        };
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() == "declaration_list" {
                 let mut inner_cursor = child.walk();
                 for item in child.children(&mut inner_cursor) {
-                    walk_node(item, source, Some(name), in_test_mod, symbols, imports);
+                    walk_node(
+                        item,
+                        source,
+                        Some(name),
+                        next_sym,
+                        in_test_mod,
+                        symbols,
+                        anchors,
+                        imports,
+                    );
                 }
             }
         }
@@ -123,7 +153,8 @@ fn walk_node(
             .map(|n| node_text(n, source))
             .unwrap_or("");
         let is_test = in_test_mod || has_cfg_test_attr(node, source);
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
+            let idx = symbols.len();
             symbols.push(build_symbol(
                 node,
                 source,
@@ -132,11 +163,16 @@ fn walk_node(
                 SymbolKind::Module,
                 is_test,
             ));
-        }
+            Some(idx)
+        } else {
+            owner_sym
+        };
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() == "declaration_list" {
-                walk_node(child, source, None, is_test, symbols, imports);
+                walk_node(
+                    child, source, None, next_sym, is_test, symbols, anchors, imports,
+                );
             }
         }
         return;
@@ -163,11 +199,12 @@ fn walk_node(
             .child_by_field_name("name")
             .map(|n| node_text(n, source))
             .unwrap_or("");
-        if !name.is_empty() {
+        let next_sym = if !name.is_empty() {
             let qualified = match (sym_kind, container) {
                 (SymbolKind::Method, Some(owner)) => format!("{owner}::{name}"),
                 _ => name.to_string(),
             };
+            let idx = symbols.len();
             symbols.push(build_symbol(
                 node,
                 source,
@@ -176,13 +213,165 @@ fn walk_node(
                 sym_kind,
                 in_test_mod || has_test_attr(node, source),
             ));
+            Some(idx)
+        } else {
+            owner_sym
+        };
+        extract_preceding_attr_anchors(node, source, next_sym, anchors);
+        if matches!(
+            sym_kind,
+            SymbolKind::Function | SymbolKind::Method | SymbolKind::Enum | SymbolKind::Struct
+        ) && let Some(body) = node.child_by_field_name("body")
+        {
+            walk_anchors(body, source, next_sym, anchors);
         }
         return;
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_node(child, source, container, in_test_mod, symbols, imports);
+        walk_node(
+            child,
+            source,
+            container,
+            owner_sym,
+            in_test_mod,
+            symbols,
+            anchors,
+            imports,
+        );
+    }
+}
+
+const RUST_ROUTE_ATTRS: &[&str] = &["get", "post", "put", "delete", "patch", "route"];
+
+fn extract_preceding_attr_anchors(
+    node: Node<'_>,
+    source: &[u8],
+    owner_sym: Option<usize>,
+    anchors: &mut Vec<RawAnchor>,
+) {
+    let mut prev = node.prev_named_sibling();
+    while let Some(sib) = prev {
+        if sib.kind() == "attribute_item" {
+            extract_attr_anchor(sib, source, owner_sym, anchors);
+            prev = sib.prev_named_sibling();
+        } else if sib.kind() == "line_comment" || sib.kind() == "block_comment" {
+            prev = sib.prev_named_sibling();
+        } else {
+            break;
+        }
+    }
+}
+
+fn extract_attr_anchor(
+    attr_node: Node<'_>,
+    source: &[u8],
+    owner_sym: Option<usize>,
+    anchors: &mut Vec<RawAnchor>,
+) {
+    let Some(inner) = attr_inner(node_text(attr_node, source)) else {
+        return;
+    };
+    let line = attr_node.start_position().row as u32;
+    let Some((attr_name, args)) = inner.split_once('(') else {
+        return;
+    };
+    let attr_name = attr_name.trim();
+    let short_name = attr_name.rsplit("::").next().unwrap_or(attr_name);
+    let Some(args) = args.strip_suffix(')') else {
+        return;
+    };
+
+    if RUST_ROUTE_ATTRS.contains(&short_name) {
+        if let Some(lit) = first_string_literal(args)
+            && lit.starts_with('/')
+        {
+            push_anchor(anchors, owner_sym, AnchorScope::Route, lit, line);
+        }
+    } else if short_name == "error"
+        && let Some(lit) = first_string_literal(args)
+    {
+        push_anchor(anchors, owner_sym, AnchorScope::ErrorMsg, lit, line);
+    }
+}
+
+fn first_string_literal(input: &str) -> Option<&str> {
+    let start = input.find('"')?;
+    let rest = &input[start + 1..];
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            return Some(&rest[..i]);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn walk_anchors(
+    node: Node<'_>,
+    source: &[u8],
+    owner_sym: Option<usize>,
+    anchors: &mut Vec<RawAnchor>,
+) {
+    let kind = node.kind();
+
+    match kind {
+        "attribute_item" => {
+            extract_attr_anchor(node, source, owner_sym, anchors);
+            return;
+        }
+        "call_expression" => {
+            if let Some(func) = node.child_by_field_name("function")
+                && let Some(args) = node.child_by_field_name("arguments")
+                && let Some(first) = args.named_child(0)
+                && first.kind() == "string_literal"
+            {
+                let lit = strip_quotes(node_text(first, source));
+                let line = first.start_position().row as u32;
+                let func_text = node_text(func, source);
+                if func.kind() == "field_expression"
+                    && let Some(field) = func.child_by_field_name("field")
+                    && node_text(field, source) == "route"
+                    && lit.starts_with('/')
+                {
+                    push_anchor(anchors, owner_sym, AnchorScope::Route, lit, line);
+                } else if matches!(
+                    func_text,
+                    "env::var" | "std::env::var" | "env::var_os" | "std::env::var_os"
+                ) {
+                    push_anchor(anchors, owner_sym, AnchorScope::ConfigEnv, lit, line);
+                }
+            }
+        }
+        "macro_invocation" => {
+            if let Some(mac) = node.child_by_field_name("macro") {
+                let mac_name = node_text(mac, source);
+                let short = mac_name.rsplit("::").next().unwrap_or(mac_name);
+                if let Some(tok_tree) = node.named_child(1)
+                    && let Some(lit) = first_string_literal(node_text(tok_tree, source))
+                {
+                    let line = tok_tree.start_position().row as u32;
+                    if matches!(short, "env" | "option_env") {
+                        push_anchor(anchors, owner_sym, AnchorScope::ConfigEnv, lit, line);
+                    } else if matches!(short, "bail" | "anyhow" | "panic") {
+                        push_anchor(anchors, owner_sym, AnchorScope::ErrorMsg, lit, line);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        walk_anchors(child, source, owner_sym, anchors);
     }
 }
 
@@ -357,7 +546,7 @@ fn extract_rust_doc_comment(node: Node<'_>, source: &[u8]) -> String {
 mod tests {
     use super::RustExtractor;
     use crate::traits::LanguageExtractor;
-    use crate::types::SymbolKind;
+    use crate::types::{AnchorScope, RawAnchorOwner, SymbolKind};
 
     #[test]
     fn extracts_rust_symbols_docs_visibility_and_tests() {
@@ -536,5 +725,101 @@ pub trait MyTrait {
             .find(|s| s.name == "default_fn")
             .expect("default_fn");
         assert_eq!(default_fn.qualified_name, "MyTrait::default_fn");
+    }
+
+    #[test]
+    fn extracts_high_signal_rust_anchors_and_rejects_ordinary_strings() {
+        let src = r#"
+#[derive(Debug)]
+pub enum AppError {
+    #[error("database unreachable")]
+    DbDown,
+}
+
+#[get("/api/v1/users")]
+pub fn list_users() {
+    let note = "ordinary local string";
+    let sql = "SELECT * FROM users";
+    let _url = std::env::var("DATABASE_URL");
+    let _key = option_env!("API_KEY");
+    let _ = note;
+    let _ = sql;
+    bail!("user quota exceeded");
+}
+
+pub fn mount_routes(router: Router) {
+    router.route("/health", get_health);
+}
+"#;
+        let extracted = RustExtractor
+            .extract("src/routes.rs", src.as_bytes())
+            .expect("rust anchor extract");
+
+        let err_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "AppError")
+            .expect("AppError");
+        let list_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "list_users")
+            .expect("list_users");
+        let mount_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "mount_routes")
+            .expect("mount_routes");
+
+        let has = |scope: AnchorScope, text: &str, owner: RawAnchorOwner| {
+            extracted
+                .anchors
+                .iter()
+                .any(|a| a.scope == scope && a.text == text && a.owner == owner)
+        };
+
+        assert!(has(
+            AnchorScope::ErrorMsg,
+            "database unreachable",
+            RawAnchorOwner::SymbolIndex(err_idx)
+        ));
+        assert!(has(
+            AnchorScope::Route,
+            "/api/v1/users",
+            RawAnchorOwner::SymbolIndex(list_idx)
+        ));
+        assert!(has(
+            AnchorScope::ConfigEnv,
+            "DATABASE_URL",
+            RawAnchorOwner::SymbolIndex(list_idx)
+        ));
+        assert!(has(
+            AnchorScope::ConfigEnv,
+            "API_KEY",
+            RawAnchorOwner::SymbolIndex(list_idx)
+        ));
+        assert!(has(
+            AnchorScope::ErrorMsg,
+            "user quota exceeded",
+            RawAnchorOwner::SymbolIndex(list_idx)
+        ));
+        assert!(has(
+            AnchorScope::Route,
+            "/health",
+            RawAnchorOwner::SymbolIndex(mount_idx)
+        ));
+
+        assert!(
+            !extracted
+                .anchors
+                .iter()
+                .any(|a| a.text.contains("ordinary local string"))
+        );
+        assert!(
+            !extracted
+                .anchors
+                .iter()
+                .any(|a| a.text.contains("SELECT * FROM users"))
+        );
     }
 }

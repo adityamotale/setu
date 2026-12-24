@@ -13,7 +13,7 @@ mod store;
 mod traits;
 mod types;
 
-use crate::search::{RepoMapRequest, SearchEngine, SymbolSearchQuery};
+use crate::search::{AnchorSearchQuery, RepoMapRequest, SearchEngine, SymbolSearchQuery};
 use crate::store::TurboStore;
 use crate::traits::StorageEngine;
 use crate::types::{
@@ -180,10 +180,12 @@ fn main() {
     let mut flush_ms = 0u128;
     let mut reindex_us = 0u128;
     let mut query_us = 0u128;
+    let mut anchor_query_us = 0u128;
     let mut repo_map_us = 0u128;
     let mut repo_map_files = 0usize;
     let mut repo_map_tokens = 0usize;
     let mut search_hits = Vec::new();
+    let mut anchor_hits = Vec::new();
 
     let sample_reindex = store_batches.first().cloned();
     let open_t = std::time::Instant::now();
@@ -242,6 +244,20 @@ fn main() {
                         search_hits = hits;
                     }
                     query_us = query_t.elapsed().as_micros();
+
+                    let anchor_t = std::time::Instant::now();
+                    if let Ok(hits) = engine.search_anchored(
+                        &store,
+                        &AnchorSearchQuery {
+                            query: &query_arg,
+                            limit: 10,
+                            scope: None,
+                            path_prefix: None,
+                        },
+                    ) {
+                        anchor_hits = hits;
+                    }
+                    anchor_query_us = anchor_t.elapsed().as_micros();
                 }
                 Err(err) => {
                     eprintln!("search engine init error: {err}");
@@ -259,12 +275,13 @@ fn main() {
         "files={file_count} symbols={total_symbols} anchors={total_anchors} symbol_postings={total_symbol_postings} trigrams={total_trigrams} top_file={top_file} elapsed_ms={elapsed_ms}"
     );
     eprintln!(
-        "phases: extract_ms={extract_ms} open_ms={open_ms} bulk_ms={bulk_ms} flush_ms={flush_ms} reindex_us={reindex_us} repo_map_us={repo_map_us} query_us={query_us}"
+        "phases: extract_ms={extract_ms} open_ms={open_ms} bulk_ms={bulk_ms} flush_ms={flush_ms} reindex_us={reindex_us} repo_map_us={repo_map_us} query_us={query_us} anchor_query_us={anchor_query_us}"
     );
     eprintln!("repo_map: files_included={repo_map_files} estimated_tokens={repo_map_tokens}");
     eprintln!(
-        "search({query_arg}): {} hits in {query_us}us",
-        search_hits.len()
+        "search({query_arg}): {} hits in {query_us}us | anchors({query_arg}): {} hits in {anchor_query_us}us",
+        search_hits.len(),
+        anchor_hits.len()
     );
     for (idx, hit) in search_hits.iter().take(5).enumerate() {
         eprintln!(
