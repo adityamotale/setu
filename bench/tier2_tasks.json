@@ -1,45 +1,118 @@
 {
   "suite": "tier2_live_ab",
-  "description": "Compact cold-start read-only A/B suite comparing baseline agent tooling vs Setu MCP",
+  "description": "Realistic multi-step cold-start read-only A/B suite across all 6 ecosystems",
   "tasks": [
     {
-      "id": "excalidraw_ui_anchor",
-      "category": "anchor_disambiguation",
+      "id": "excalidraw_ui_to_handler",
+      "category": "ui_to_handler",
       "repo_id": "excalidraw",
-      "prompt": "Find the exact TSX file, 1-based line number, and enclosing React component that renders the i18n label \"labels.colorPicker\". Be concise and do not modify any files.",
+      "prompt": "Locate the TSX component that renders the i18n label \"labels.colorPicker\", and report its relative file path, 1-based line number, and enclosing component name. Also identify the keyboard navigation handler function invoked by its `onKeyDown` prop, including the handler's symbol name, relative definition file path, and 1-based definition line number. Be concise and do not modify any files.",
       "expected_files": [
-        "ColorPicker/Picker.tsx"
+        "packages/excalidraw/components/ColorPicker/Picker.tsx",
+        "packages/excalidraw/components/ColorPicker/keyboardNavHandlers.ts"
       ],
       "expected_substrings": [
         "Picker.tsx",
         "152",
-        "Picker"
+        "Picker",
+        "colorPickerKeyNavHandler",
+        "keyboardNavHandlers.ts",
+        "138"
       ]
     },
     {
-      "id": "caddy_nl_architecture",
-      "category": "cold_start_nl_navigation",
+      "id": "fastapi_error_flow",
+      "category": "error_flow",
+      "repo_id": "fastapi",
+      "prompt": "Find where FastAPI raises the runtime error containing \"Response not awaited.\" (no filename given). Report the exact relative file path, 1-based line number of the `raise`, the enclosing outer function name, and all call sites in `fastapi/` that invoke that outer function (with their relative file path and 1-based call-site line numbers). Be concise and do not modify any files.",
+      "expected_files": [
+        "fastapi/routing.py"
+      ],
+      "expected_substrings": [
+        "routing.py",
+        "171",
+        "request_response",
+        "1326",
+        "1608"
+      ]
+    },
+    {
+      "id": "caddy_subsystem_map",
+      "category": "cold_onboarding",
       "repo_id": "caddy",
-      "prompt": "Locate the core Go method responsible for handling incoming HTTP requests in the reverse proxy module (including request preparation and retry/proxying loop). Report the exact relative file path, receiver and method name, and 1-based starting line number. Be concise and do not modify any files.",
+      "prompt": "In Caddy's HTTP reverse proxy module (no filenames or symbol names given), identify: (1) the primary handler struct name and relative file path, (2) where it registers itself with Caddy's module system (function and 1-based line number), and (3) its `CaddyModule`, `Provision`, `Cleanup`, and `ServeHTTP` method starting line numbers (1-based). Be concise and do not modify any files.",
       "expected_files": [
         "modules/caddyhttp/reverseproxy/reverseproxy.go"
       ],
       "expected_substrings": [
         "reverseproxy.go",
+        "Handler",
+        "init",
+        "82",
+        "CaddyModule",
+        "303",
+        "Provision",
+        "311",
+        "Cleanup",
+        "581",
         "ServeHTTP",
         "673"
       ]
     },
     {
-      "id": "setu_blast_radius",
-      "category": "call_graph_impact_analysis",
+      "id": "ripgrep_multicrate_flow",
+      "category": "multicrate_trace",
+      "repo_id": "ripgrep",
+      "prompt": "Trace the CLI option that limits the number of matching lines per file (`--max-count` / `max_count`) across crates in ripgrep: (1) identify the CLI flag `update` site in `crates/core` (file path and 1-based line), (2) identify where `HighArgs` passes it into the searcher builder in `crates/core` (file path and 1-based line), and (3) identify the core `SearcherBuilder` setter method definition in the searcher crate (file path, method name, and 1-based line). Be concise and do not modify any files.",
+      "expected_files": [
+        "crates/core/flags/defs.rs",
+        "crates/core/flags/hiargs.rs",
+        "crates/searcher/src/searcher/mod.rs"
+      ],
+      "expected_substrings": [
+        "defs.rs",
+        "4277",
+        "hiargs.rs",
+        "742",
+        "searcher/mod.rs",
+        "max_matches",
+        "586"
+      ]
+    },
+    {
+      "id": "jq_c_error_and_build",
+      "category": "c_and_build",
+      "repo_id": "jq",
+      "prompt": "Trace the C runtime error \"Out of bounds negative array index\" in jq: (1) report its C file path, 1-based line number, enclosing C function name, and the error-wrapping helper function it calls, (2) find that helper function's header declaration file path and 1-based line number, and (3) identify the `Makefile.am` variable and 1-based line number that compiles the C file. Be concise and do not modify any files.",
+      "expected_files": [
+        "src/jv.c",
+        "src/jv.h",
+        "Makefile.am"
+      ],
+      "expected_substrings": [
+        "jv.c",
+        "1015",
+        "jv_array_set",
+        "jv_invalid_with_msg",
+        "jv.h",
+        "70",
+        "Makefile.am",
+        "LIBJQ_SRC",
+        "14"
+      ]
+    },
+    {
+      "id": "setu_refactor_impact",
+      "category": "blast_radius",
       "repo_id": "setu",
-      "prompt": "Identify every non-test caller of the function hash_content in this repository. For each caller, list its exact function name, relative file path, and 1-based line number(s). Be concise and do not modify any files.",
+      "prompt": "Perform a complete refactor impact analysis for `hash_content` in this repository. List EVERY production caller and EVERY test caller (excluding the definition itself, `use` imports, and `pub(crate) use` re-exports), giving each caller's enclosing function name, relative file path, and 1-based call-site line number(s). Be concise and do not modify any files.",
       "expected_files": [
         "src/workspace.rs",
         "src/store/turbo.rs",
         "src/daemon/paths.rs",
-        "src/lsp/pool.rs"
+        "src/lsp/pool.rs",
+        "src/io/reader.rs",
+        "src/search/mod.rs"
       ],
       "expected_substrings": [
         "sync",
@@ -48,13 +121,22 @@
         "token_key",
         "resolve_repo_paths",
         "prepare_document",
+        "hash_content_is_deterministic",
+        "query_latency_2000_files",
+        "scale_stress_2000_files",
         "156",
         "191",
         "238",
         "44",
         "54",
         "58",
-        "242"
+        "242",
+        "77",
+        "78",
+        "79",
+        "249",
+        "1500",
+        "1675"
       ]
     }
   ]

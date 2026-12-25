@@ -354,7 +354,7 @@ fn parse_args(args: &[String]) -> Result<Tier2Args, String> {
         binary: "./target/release/setu".to_string(),
         out_dir: "bench/results".to_string(),
         out_prefix: "tier2_latest".to_string(),
-        print_timeout: 180,
+        print_timeout: 240,
     };
     let mut i = 0;
     while i < args.len() {
@@ -1307,10 +1307,10 @@ fn render_markdown(report: &Tier2Report) -> String {
         String::new(),
         "## Side-by-Side Summary (Arm A Baseline vs Arm B + Setu)".to_string(),
         String::new(),
-        "| Task | Arm | Acc | Tokens | Delta % | Tools | Setu Calls | Raw s | Net Task s | \
+        "| Task | Category | Arm | Acc | Tokens | Delta % | Tools | Setu Calls | Raw s | Net Task s | \
          Turns | Files Read | Input | Output | Thinking | Cache Read |"
             .to_string(),
-        "| --- | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+        "| --- | --- | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
             .to_string(),
     ]);
 
@@ -1326,14 +1326,14 @@ fn render_markdown(report: &Tier2Report) -> String {
         let (a, b) = (&tr.arm_a, &tr.arm_b);
         let delta = fmt_delta(a.total_tokens, b.total_tokens);
         lines.push(format!(
-            "| `{}` | A (Base) | {} | {} | - | {} | {} | {:.2} | {:.2} | {} | {} | {} | {} | {} | {} |",
-            tr.task_id, a.accuracy, a.total_tokens, a.tool_calls_total, a.setu_calls,
+            "| `{}` | `{}` | A (Base) | {} | {} | - | {} | {} | {:.2} | {:.2} | {} | {} | {} | {} | {} | {} |",
+            tr.task_id, tr.category, a.accuracy, a.total_tokens, a.tool_calls_total, a.setu_calls,
             a.raw_duration_s, a.net_task_s, a.num_turns, a.unique_files_read,
             a.input_tokens, a.output_tokens, a.thinking_tokens, a.cache_read_tokens
         ));
         lines.push(format!(
-            "| `{}` | B (+Setu) | {} | {} | {} | {} | {} | {:.2} | {:.2} | {} | {} | {} | {} | {} | {} |",
-            tr.task_id, b.accuracy, b.total_tokens, delta, b.tool_calls_total, b.setu_calls,
+            "| `{}` | `{}` | B (+Setu) | {} | {} | {} | {} | {} | {:.2} | {:.2} | {} | {} | {} | {} | {} | {} |",
+            tr.task_id, tr.category, b.accuracy, b.total_tokens, delta, b.tool_calls_total, b.setu_calls,
             b.raw_duration_s, b.net_task_s, b.num_turns, b.unique_files_read,
             b.input_tokens, b.output_tokens, b.thinking_tokens, b.cache_read_tokens
         ));
@@ -1359,11 +1359,11 @@ fn render_markdown(report: &Tier2Report) -> String {
     }
     let n = report.results.len();
     lines.push(format!(
-        "| **TOTAL** | A (Base) | {pass_a}/{n} | **{tot_a_tok}** | - | {tot_a_tools} | 0 | \
+        "| **TOTAL** | all | A (Base) | {pass_a}/{n} | **{tot_a_tok}** | - | {tot_a_tools} | 0 | \
          {tot_a_raw:.2} | {tot_a_net:.2} | {tot_a_turns} | {tot_a_files} | - | - | - | - |"
     ));
     lines.push(format!(
-        "| **TOTAL** | B (+Setu) | {pass_b}/{n} | **{tot_b_tok}** | **{}** | {tot_b_tools} | \
+        "| **TOTAL** | all | B (+Setu) | {pass_b}/{n} | **{tot_b_tok}** | **{}** | {tot_b_tools} | \
          {tot_b_setu} | {tot_b_raw:.2} | {tot_b_net:.2} | {tot_b_turns} | {tot_b_files} | - | - | - | - |",
         fmt_delta(tot_a_tok, tot_b_tok)
     ));
@@ -1374,7 +1374,10 @@ fn render_markdown(report: &Tier2Report) -> String {
         String::new(),
     ]);
     for tr in &report.results {
-        lines.push(format!("### `{}` (`{}`)", tr.task_id, tr.repo_id));
+        lines.push(format!(
+            "### `{}` (`{}` · `{}`)",
+            tr.task_id, tr.repo_id, tr.category
+        ));
         lines.push(String::new());
         lines.push("| Step | Arm A (Baseline) | Arm B (+ Setu) |".to_string());
         lines.push("| ---: | --- | --- |".to_string());
