@@ -19,9 +19,11 @@ use crate::{McpClient, TempDir, load_manifest, repo_root, resolve_path, utc_time
 const NOOP_PROMPT: &str = "Reply with OK only. Do not call any tools.";
 const ROUTING_SNIPPET: &str = "\
 ## Code Navigation (Setu MCP)
-When Setu MCP tools are available, prefer them over shell `rg`/`grep` for codebase navigation: \
-use `get_repo_map` for orientation, `search_symbols` / `search_anchored` for definitions, UI text, \
-routes, config, or errors, and `inspect_symbol` for callers, callees, and references.
+Use Setu MCP directly instead of `rg`/`grep`: `get_repo_map` (orientation), `search_symbols` \
+(definitions), `search_anchored` (UI/i18n/routes/config/errors/docs), `inspect_symbol` by `name` \
+directly (callers/callees/refs with 1-based `at L...` call-site lines).
+Trust Setu's compiler-accurate results without re-verifying via `rg`/`read_file` unless Setu \
+errors or returns empty.
 ";
 
 const SETU_TOOL_NAMES: &[&str] = &[

@@ -146,6 +146,7 @@ pub(crate) struct GraphNeighbor {
     pub(crate) end_line: u32,
     pub(crate) edge_kind: EdgeKind,
     pub(crate) depth: u8,
+    pub(crate) call_lines: Vec<u32>,
 }
 
 /// Result of inspecting a symbol's incoming and/or outgoing graph neighborhood.
@@ -161,11 +162,12 @@ pub(crate) struct InspectResult {
     pub(crate) lsp_note: Option<String>,
 }
 
-/// Stateful graph resolver caching empty LSP query outcomes for the current session.
+/// Stateful graph resolver caching empty LSP query outcomes and call-site lines for the session.
 pub(crate) struct GraphEngine {
     repo_root: PathBuf,
     resolved_incoming: HashSet<SymbolId>,
     resolved_outgoing: HashSet<SymbolId>,
+    call_sites: HashMap<(SymbolId, SymbolId), Vec<u32>>,
 }
 
 impl GraphEngine {
@@ -175,22 +177,26 @@ impl GraphEngine {
             repo_root,
             resolved_incoming: HashSet::new(),
             resolved_outgoing: HashSet::new(),
+            call_sites: HashMap::new(),
         }
     }
 
-    /// Evicts `symbol_ids` from session-level empty-result caches after file edits or deletes.
+    /// Evicts `symbol_ids` from session-level empty-result caches and call-site lines.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn invalidate_symbols(&mut self, symbol_ids: &[SymbolId]) {
         for id in symbol_ids {
             self.resolved_incoming.remove(id);
             self.resolved_outgoing.remove(id);
         }
+        self.call_sites
+            .retain(|(from, to), _| !symbol_ids.contains(from) && !symbol_ids.contains(to));
     }
 
-    /// Clears all session-level resolution flags.
+    /// Clears all session-level resolution flags and cached call-site lines.
     pub(crate) fn clear_session_cache(&mut self) {
         self.resolved_incoming.clear();
         self.resolved_outgoing.clear();
+        self.call_sites.clear();
     }
 
     /// Resolves `req.target` and returns its bounded incoming and/or outgoing neighborhood.
@@ -257,6 +263,7 @@ impl GraphEngine {
 
             if need_in {
                 let mut discovered_in: HashMap<SymbolId, EdgeKind> = HashMap::new();
+                self.call_sites.retain(|(_, to), _| *to != target.id);
 
                 if caps.call_hierarchy
                     && let Some(ref item) = call_item
@@ -272,6 +279,14 @@ impl GraphEngine {
                         )? && caller_id != target.id
                         {
                             insert_preferred_edge(&mut discovered_in, caller_id, EdgeKind::Calls);
+                            for range in &call.from_ranges {
+                                record_call_line(
+                                    &mut self.call_sites,
+                                    caller_id,
+                                    target.id,
+                                    range.start.line,
+                                );
+                            }
                         }
                     }
                 }
@@ -293,6 +308,12 @@ impl GraphEngine {
                                 referrer_id,
                                 EdgeKind::References,
                             );
+                            record_call_line(
+                                &mut self.call_sites,
+                                referrer_id,
+                                target.id,
+                                loc.range.start.line,
+                            );
                         }
                     }
                 }
@@ -312,6 +333,7 @@ impl GraphEngine {
                 if caps.call_hierarchy {
                     if let Some(ref item) = call_item {
                         queried_calls = true;
+                        self.call_sites.retain(|(from, _), _| *from != target.id);
                         let calls =
                             lsp.outgoing_calls(target_file.language, &abs_target_path, item)?;
                         for call in calls {
@@ -328,6 +350,14 @@ impl GraphEngine {
                                     callee_id,
                                     EdgeKind::Calls,
                                 );
+                                for range in &call.from_ranges {
+                                    record_call_line(
+                                        &mut self.call_sites,
+                                        target.id,
+                                        callee_id,
+                                        range.start.line,
+                                    );
+                                }
                             }
                         }
                     }
@@ -361,6 +391,7 @@ impl GraphEngine {
         let (incoming, total_incoming) = if want_in {
             collect_neighbors(
                 store,
+                &self.call_sites,
                 &mut file_cache,
                 &mut sym_cache,
                 target.id,
@@ -375,6 +406,7 @@ impl GraphEngine {
         let (outgoing, total_outgoing) = if want_out {
             collect_neighbors(
                 store,
+                &self.call_sites,
                 &mut file_cache,
                 &mut sym_cache,
                 target.id,
@@ -421,6 +453,18 @@ fn insert_preferred_edge(map: &mut HashMap<SymbolId, EdgeKind>, peer: SymbolId, 
     }
 }
 
+fn record_call_line(
+    call_sites: &mut HashMap<(SymbolId, SymbolId), Vec<u32>>,
+    from: SymbolId,
+    to: SymbolId,
+    line: u32,
+) {
+    let lines = call_sites.entry((from, to)).or_default();
+    if let Err(idx) = lines.binary_search(&line) {
+        lines.insert(idx, line);
+    }
+}
+
 fn upsert_edge(edges: &mut Vec<GraphEdge>, from: SymbolId, to: SymbolId, kind: EdgeKind) {
     if let Some(existing) = edges.iter_mut().find(|e| e.from == from && e.to == to) {
         if edge_kind_rank(kind) < edge_kind_rank(existing.kind) {
@@ -456,11 +500,14 @@ fn map_location_to_symbol_id<S: StorageEngine>(
     Ok(find_enclosing_symbol(symbols, line).map(|sym| sym.id))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn hydrate_symbol<S: StorageEngine>(
     store: &S,
+    call_sites: &HashMap<(SymbolId, SymbolId), Vec<u32>>,
     file_cache: &mut HashMap<FileId, Option<FileMeta>>,
     sym_cache: &mut HashMap<SymbolId, Option<Symbol>>,
     id: SymbolId,
+    edge_key: (SymbolId, SymbolId),
     edge_kind: EdgeKind,
     depth: u8,
 ) -> Result<Option<GraphNeighbor>> {
@@ -476,6 +523,7 @@ fn hydrate_symbol<S: StorageEngine>(
     let Some(Some(file)) = file_cache.get(&sym.file_id) else {
         return Ok(None);
     };
+    let call_lines = call_sites.get(&edge_key).cloned().unwrap_or_default();
     Ok(Some(GraphNeighbor {
         symbol_id: sym.id,
         name: sym.name.clone(),
@@ -486,6 +534,7 @@ fn hydrate_symbol<S: StorageEngine>(
         end_line: sym.end_line,
         edge_kind,
         depth,
+        call_lines,
     }))
 }
 
@@ -499,8 +548,10 @@ fn sort_neighbors(neighbors: &mut [GraphNeighbor]) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_neighbors<S: StorageEngine>(
     store: &S,
+    call_sites: &HashMap<(SymbolId, SymbolId), Vec<u32>>,
     file_cache: &mut HashMap<FileId, Option<FileMeta>>,
     sym_cache: &mut HashMap<SymbolId, Option<Symbol>>,
     target_id: SymbolId,
@@ -525,7 +576,14 @@ fn collect_neighbors<S: StorageEngine>(
 
     let mut d1_neighbors = Vec::with_capacity(dedup_d1.len());
     for (peer_id, kind) in dedup_d1 {
-        if let Some(neighbor) = hydrate_symbol(store, file_cache, sym_cache, peer_id, kind, 1)? {
+        let edge_key = if incoming {
+            (peer_id, target_id)
+        } else {
+            (target_id, peer_id)
+        };
+        if let Some(neighbor) = hydrate_symbol(
+            store, call_sites, file_cache, sym_cache, peer_id, edge_key, kind, 1,
+        )? {
             d1_neighbors.push(neighbor);
         }
     }
@@ -544,7 +602,7 @@ fn collect_neighbors<S: StorageEngine>(
         visited.insert(n.symbol_id);
     }
 
-    let mut dedup_d2: HashMap<SymbolId, EdgeKind> = HashMap::new();
+    let mut dedup_d2: HashMap<SymbolId, (EdgeKind, (SymbolId, SymbolId))> = HashMap::new();
     for n in &d1_neighbors {
         let raw_d2 = if incoming {
             store.get_incoming_edges(n.symbol_id)?
@@ -556,13 +614,31 @@ fn collect_neighbors<S: StorageEngine>(
             if visited.contains(&peer_id) {
                 continue;
             }
-            insert_preferred_edge(&mut dedup_d2, peer_id, edge.kind);
+            let edge_key = if incoming {
+                (peer_id, n.symbol_id)
+            } else {
+                (n.symbol_id, peer_id)
+            };
+            match dedup_d2.get_mut(&peer_id) {
+                Some((existing_kind, existing_key))
+                    if edge_kind_rank(edge.kind) < edge_kind_rank(*existing_kind) =>
+                {
+                    *existing_kind = edge.kind;
+                    *existing_key = edge_key;
+                }
+                Some(_) => {}
+                None => {
+                    dedup_d2.insert(peer_id, (edge.kind, edge_key));
+                }
+            }
         }
     }
 
     let mut d2_neighbors = Vec::with_capacity(dedup_d2.len());
-    for (peer_id, kind) in dedup_d2 {
-        if let Some(neighbor) = hydrate_symbol(store, file_cache, sym_cache, peer_id, kind, 2)? {
+    for (peer_id, (kind, edge_key)) in dedup_d2 {
+        if let Some(neighbor) = hydrate_symbol(
+            store, call_sites, file_cache, sym_cache, peer_id, edge_key, kind, 2,
+        )? {
             d2_neighbors.push(neighbor);
         }
     }
@@ -824,8 +900,10 @@ pub fn callee() {}
         assert_eq!(first.incoming.len(), 1);
         assert_eq!(first.incoming[0].symbol_id, SymbolId(1));
         assert_eq!(first.incoming[0].edge_kind, EdgeKind::Calls);
+        assert_eq!(first.incoming[0].call_lines, vec![1]);
         assert_eq!(first.outgoing.len(), 1);
         assert_eq!(first.outgoing[0].symbol_id, SymbolId(3));
+        assert_eq!(first.outgoing[0].call_lines, vec![5]);
 
         // Second inspect hits cache with 0 LSP calls.
         let mut lsp2 = MockLsp::full();
@@ -850,10 +928,75 @@ pub fn callee() {}
             .unwrap();
         assert!(third.from_cache);
         assert_eq!(lsp3.stats.caps, 0);
-        assert_eq!(third.incoming, first.incoming);
-        assert_eq!(third.outgoing, first.outgoing);
+        assert_eq!(third.incoming[0].symbol_id, first.incoming[0].symbol_id);
+        assert_eq!(third.outgoing[0].symbol_id, first.outgoing[0].symbol_id);
+        // Cold load from disk has no session call-site lines.
+        assert!(third.incoming[0].call_lines.is_empty());
+        assert!(third.outgoing[0].call_lines.is_empty());
 
         drop(reopened_store);
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn call_lines_capture_dedup_and_clear_on_invalidation() {
+        let (repo, _db, mut store) = temp_workspace("call_lines");
+        let (uri, _) = seed_three_symbols(&repo, &mut store);
+
+        let mut lsp = MockLsp::full();
+        lsp.incoming_calls.push(LspIncomingCall {
+            from: make_item("caller", &uri, 0),
+            from_ranges: vec![make_range(2), make_range(1), make_range(2)],
+        });
+        lsp.references.push(LspLocation {
+            uri: uri.clone(),
+            range: make_range(1),
+        });
+        lsp.references.push(LspLocation {
+            uri: uri.clone(),
+            range: make_range(0),
+        });
+        lsp.outgoing_calls.push(LspOutgoingCall {
+            to: make_item("callee", &uri, 8),
+            from_ranges: vec![make_range(6), make_range(5), make_range(6)],
+        });
+
+        let mut engine = GraphEngine::new(repo.clone());
+        let req = InspectRequest::new(SymbolTarget::ById(SymbolId(2)));
+        let first = engine.inspect_symbol(&mut store, &mut lsp, &req).unwrap();
+        assert_eq!(first.incoming[0].call_lines, vec![0, 1, 2]);
+        assert_eq!(first.outgoing[0].call_lines, vec![5, 6]);
+
+        // Warm cache hit retains call_lines.
+        let mut lsp_unused = MockLsp::full();
+        let warm = engine
+            .inspect_symbol(&mut store, &mut lsp_unused, &req)
+            .unwrap();
+        assert!(warm.from_cache);
+        assert_eq!(warm.incoming[0].call_lines, vec![0, 1, 2]);
+        assert_eq!(warm.outgoing[0].call_lines, vec![5, 6]);
+
+        // Invalidation clears call_lines for the symbol.
+        engine.invalidate_symbols(&[SymbolId(2)]);
+        assert!(engine.call_sites.is_empty());
+
+        // Clear session cache also clears call_lines; force_refresh repopulates from LSP.
+        let mut lsp_refetch = MockLsp::full();
+        lsp_refetch.incoming_calls.push(LspIncomingCall {
+            from: make_item("caller", &uri, 0),
+            from_ranges: vec![make_range(1)],
+        });
+        let mut req_refresh = InspectRequest::new(SymbolTarget::ById(SymbolId(2)));
+        req_refresh.force_refresh = true;
+        let after_inval = engine
+            .inspect_symbol(&mut store, &mut lsp_refetch, &req_refresh)
+            .unwrap();
+        assert_eq!(after_inval.incoming[0].call_lines, vec![1]);
+
+        engine.clear_session_cache();
+        assert!(engine.call_sites.is_empty());
+
+        drop(store);
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
 

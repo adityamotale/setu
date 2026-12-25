@@ -21,7 +21,7 @@ pub(crate) fn tool_definitions() -> Value {
     json!([
         {
             "name": "get_repo_map",
-            "description": "Centrality-ranked AST skeleton of the repo within max_tokens with 1-based line ranges ready for direct file reads. Use for cold orientation and module discovery before running rg/grep.",
+            "description": "Centrality-ranked AST map with 1-based line ranges. Use first for repo orientation.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -33,7 +33,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "search_symbols",
-            "description": "Tiered symbol search (exact -> prefix -> BM25F -> trigram) ranked by centrality with 1-based line ranges and [sym:N] IDs. Prefer over rg/grep for code definitions, methods, types, and signatures.",
+            "description": "Search code symbols (exact/prefix/BM25F/trigram) returning [sym:N] IDs and 1-based line ranges. Replaces rg for definitions.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -49,7 +49,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "search_anchored",
-            "description": "AST-scoped search for UI text, i18n, routes, config/env keys, error messages, and doc sections with 1-based lines and enclosing owner=. Prefer over rg/grep to locate non-symbol literals alongside their owning symbol or heading.",
+            "description": "Search UI text, i18n, routes, config/env, errors, or docs with 1-based lines and enclosing owner=. Replaces rg for literals.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -64,13 +64,13 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "inspect_symbol",
-            "description": "Returns compiler-accurate callers, callees, and references for a symbol using lazy LSP + persistent graph cache, with 1-based line numbers. Pass symbol_id (from search_symbols [sym:N]) or name (with optional file_path).",
+            "description": "Compiler-accurate callers/callees/refs via LSP with 1-based call-site lines (at L...). Pass name directly (no search_symbols needed) or symbol_id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "symbol_id": { "type": "integer", "description": "Compact symbol ID from search_symbols [sym:N]" },
-                    "name": { "type": "string", "description": "Symbol name or qualified name (required if symbol_id is omitted)" },
-                    "file_path": { "type": "string", "description": "Optional relative file path disambiguator when querying by name" },
+                    "symbol_id": { "type": "integer", "description": "ID from [sym:N]" },
+                    "name": { "type": "string", "description": "Symbol or qualified name" },
+                    "file_path": { "type": "string", "description": "Optional relative path disambiguator" },
                     "direction": { "type": "string", "enum": ["both", "incoming", "outgoing"], "default": "both" },
                     "depth": { "type": "integer", "minimum": 1, "maximum": 2, "default": 1 },
                     "max_edges": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 },
@@ -311,15 +311,40 @@ fn parse_inspect_args(args: &Value) -> Result<ParsedInspectArgs<'_>, String> {
     })
 }
 
+const MAX_CALL_LINES: usize = 5;
+
+fn format_call_lines(call_lines: &[u32]) -> String {
+    let shown: Vec<String> = call_lines
+        .iter()
+        .take(MAX_CALL_LINES)
+        .map(|l| format!("L{}", l.saturating_add(1)))
+        .collect();
+    if call_lines.len() > MAX_CALL_LINES {
+        format!(
+            ", at {},+{}",
+            shown.join(","),
+            call_lines.len() - MAX_CALL_LINES
+        )
+    } else {
+        format!(", at {}", shown.join(","))
+    }
+}
+
 fn format_neighbor_line(n: &GraphNeighbor) -> String {
+    let at = if n.call_lines.is_empty() {
+        String::new()
+    } else {
+        format_call_lines(&n.call_lines)
+    };
     format!(
-        "  [sym:{}] {}:{}-{} ({}, d{}) {}",
+        "  [sym:{}] {}:{}-{} ({}, d{}{}) {}",
         n.symbol_id.0,
         n.file_path,
         n.start_line.saturating_add(1),
         n.end_line.saturating_add(1),
         edge_kind_label(n.edge_kind),
         n.depth,
+        at,
         n.qualified_name
     )
 }
@@ -705,6 +730,7 @@ mod tests {
                 end_line: 4,
                 edge_kind: EdgeKind::Calls,
                 depth: 1,
+                call_lines: vec![],
             }],
             outgoing: Vec::new(),
             total_incoming: 2,
@@ -723,6 +749,71 @@ mod tests {
                 "  [sym:3] src/main.rs:1-5 (calls, d1) app::caller\n",
                 "Outgoing (0/0):\n",
                 "  (none)"
+            )
+        );
+    }
+
+    #[test]
+    fn format_inspect_result_formats_call_lines_and_caps_at_five() {
+        let base_target = Symbol {
+            id: SymbolId(7),
+            file_id: FileId(1),
+            name: "target".to_string(),
+            qualified_name: "app::target".to_string(),
+            kind: SymbolKind::Function,
+            start_line: 9,
+            end_line: 14,
+            start_byte: 0,
+            end_byte: 100,
+            signature: "fn target()".to_string(),
+            docstring: String::new(),
+            is_test: false,
+            is_public: true,
+        };
+        let res = InspectResult {
+            target: base_target,
+            target_file_path: "src/app.rs".to_string(),
+            incoming: vec![
+                GraphNeighbor {
+                    symbol_id: SymbolId(3),
+                    name: "caller_a".to_string(),
+                    qualified_name: "app::caller_a".to_string(),
+                    kind: SymbolKind::Function,
+                    file_path: "src/a.rs".to_string(),
+                    start_line: 0,
+                    end_line: 20,
+                    edge_kind: EdgeKind::Calls,
+                    depth: 1,
+                    call_lines: vec![4, 11],
+                },
+                GraphNeighbor {
+                    symbol_id: SymbolId(4),
+                    name: "caller_b".to_string(),
+                    qualified_name: "app::caller_b".to_string(),
+                    kind: SymbolKind::Function,
+                    file_path: "src/b.rs".to_string(),
+                    start_line: 0,
+                    end_line: 40,
+                    edge_kind: EdgeKind::Calls,
+                    depth: 1,
+                    call_lines: vec![1, 2, 3, 4, 5, 6, 7],
+                },
+            ],
+            outgoing: Vec::new(),
+            total_incoming: 2,
+            total_outgoing: 0,
+            from_cache: false,
+            lsp_note: None,
+        };
+
+        let formatted = format_inspect_result(&res, GraphDirection::Incoming);
+        assert_eq!(
+            formatted,
+            concat!(
+                "[sym:7] app::target (function) src/app.rs:10-15 [lsp]\n",
+                "Incoming (2/2):\n",
+                "  [sym:3] src/a.rs:1-21 (calls, d1, at L5,L12) app::caller_a\n",
+                "  [sym:4] src/b.rs:1-41 (calls, d1, at L2,L3,L4,L5,L6,+2) app::caller_b"
             )
         );
     }
