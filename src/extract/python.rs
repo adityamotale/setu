@@ -305,14 +305,13 @@ fn walk_anchors(
                             && let Some(name) = arg.child_by_field_name("name")
                             && node_text(name, source) == "detail"
                             && let Some(val) = arg.child_by_field_name("value")
-                            && val.kind() == "string"
+                            && let Some(msg) = extract_python_string_value(val, source)
                         {
-                            let msg = strip_python_quotes(node_text(val, source));
                             push_anchor(
                                 anchors,
                                 owner_sym,
                                 AnchorScope::ErrorMsg,
-                                msg,
+                                &msg,
                                 val.start_position().row as u32,
                             );
                             break;
@@ -320,14 +319,13 @@ fn walk_anchors(
                     }
                 } else if short.ends_with("Error")
                     && let Some(first) = args.named_child(0)
-                    && first.kind() == "string"
+                    && let Some(msg) = extract_python_string_value(first, source)
                 {
-                    let msg = strip_python_quotes(node_text(first, source));
                     push_anchor(
                         anchors,
                         owner_sym,
                         AnchorScope::ErrorMsg,
-                        msg,
+                        &msg,
                         first.start_position().row as u32,
                     );
                 }
@@ -386,6 +384,29 @@ fn extract_docstring(node: Node<'_>, source: &[u8]) -> String {
         return String::new();
     }
     strip_python_quotes(node_text(str_node, source)).to_string()
+}
+
+fn extract_python_string_value(node: Node<'_>, source: &[u8]) -> Option<String> {
+    match node.kind() {
+        "string" => Some(strip_python_quotes(node_text(node, source)).to_string()),
+        "concatenated_string" => {
+            let mut out = String::new();
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if child.kind() == "string" {
+                    let part = strip_python_quotes(node_text(child, source));
+                    if !part.is_empty() {
+                        if !out.is_empty() {
+                            out.push(' ');
+                        }
+                        out.push_str(part);
+                    }
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        }
+        _ => None,
+    }
 }
 
 fn strip_python_quotes(raw: &str) -> &str {
@@ -612,5 +633,30 @@ def urls():
                 .iter()
                 .any(|a| a.text.contains("just a normal string"))
         );
+    }
+
+    #[test]
+    fn extracts_multiline_concatenated_error_strings() {
+        let src = r#"
+def handle():
+    raise FastAPIError(
+        "Response not awaited. There's a high chance that the "
+        "application code is raising an exception."
+    )
+"#;
+        let extracted = PythonExtractor
+            .extract("app/routing.py", src.as_bytes())
+            .expect("python concat error");
+        let handle_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "handle")
+            .expect("handle");
+        assert!(extracted.anchors.iter().any(|a| {
+            a.scope == AnchorScope::ErrorMsg
+                && a.owner == RawAnchorOwner::SymbolIndex(handle_idx)
+                && a.text.contains("Response not awaited.")
+                && a.text.contains("application code is raising")
+        }));
     }
 }

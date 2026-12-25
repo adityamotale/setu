@@ -21,11 +21,13 @@ use super::paths::RepoPaths;
 
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const LSP_REAP_INTERVAL: Duration = Duration::from_secs(10);
+pub(crate) const DEFAULT_SYNC_COOLDOWN: Duration = Duration::from_millis(1_000);
 
 /// Runtime configuration for `run_daemon`.
 pub(crate) struct DaemonConfig {
     pub(crate) paths: RepoPaths,
     pub(crate) idle_timeout: Duration,
+    pub(crate) sync_cooldown: Duration,
 }
 
 struct DaemonState {
@@ -76,8 +78,10 @@ pub(crate) fn run_daemon(cfg: DaemonConfig) -> Result<()> {
     let init_shared = Arc::clone(&shared);
     let repo_root = cfg.paths.repo_root.clone();
     let db_dir = cfg.paths.db_dir.clone();
+    let sync_cooldown = cfg.sync_cooldown;
     let init_handle = thread::spawn(move || {
         let result = WorkspaceIndex::open(&repo_root, &db_dir).and_then(|mut ws| {
+            ws.set_sync_cooldown(sync_cooldown);
             let stats = ws.sync()?;
             eprintln!(
                 "daemon indexed {}: added={} updated={} removed={} unchanged={} sync_ms={}",

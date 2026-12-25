@@ -9,7 +9,8 @@ use crate::extract::common::clean_anchor_text;
 use crate::traits::LanguageExtractor;
 use crate::types::{AnchorScope, ExtractedFile, Language, RawAnchor, RawAnchorOwner};
 
-const MAX_MD_ANCHORS: usize = 256;
+const MAX_MD_ANCHORS: usize = 48;
+const MAX_MD_PARAGRAPHS: usize = 2;
 
 /// Stateless Markdown heading and paragraph extractor.
 pub(crate) struct MarkdownExtractor;
@@ -39,6 +40,7 @@ impl LanguageExtractor for MarkdownExtractor {
         let mut fence: Option<(char, usize)> = None;
         let mut para_lines: Vec<&str> = Vec::new();
         let mut para_start_line: u32 = 0;
+        let mut para_count: usize = 0;
         let mut last_line: u32 = 0;
 
         for (idx, line) in text.lines().enumerate() {
@@ -57,6 +59,7 @@ impl LanguageExtractor for MarkdownExtractor {
                     &mut para_lines,
                     para_start_line,
                     current_section_id(&active_stack, &mut sections, line_no),
+                    &mut para_count,
                     &mut pending,
                 );
                 fence = Some(opened);
@@ -66,10 +69,22 @@ impl LanguageExtractor for MarkdownExtractor {
             if let Some((level, raw_heading)) = parse_atx_heading(line) {
                 let sec_for_para = active_stack.last().copied();
                 if let Some(sec_id) = sec_for_para {
-                    flush_paragraph(&mut para_lines, para_start_line, sec_id, &mut pending);
+                    flush_paragraph(
+                        &mut para_lines,
+                        para_start_line,
+                        sec_id,
+                        &mut para_count,
+                        &mut pending,
+                    );
                 } else if !para_lines.is_empty() {
                     let doc_sec = ensure_doc_section(&mut sections, para_start_line);
-                    flush_paragraph(&mut para_lines, para_start_line, doc_sec, &mut pending);
+                    flush_paragraph(
+                        &mut para_lines,
+                        para_start_line,
+                        doc_sec,
+                        &mut para_count,
+                        &mut pending,
+                    );
                 }
 
                 let prev_end = line_no.saturating_sub(1);
@@ -131,7 +146,13 @@ impl LanguageExtractor for MarkdownExtractor {
             if line.trim().is_empty() {
                 if !para_lines.is_empty() {
                     let sec_id = current_section_id(&active_stack, &mut sections, para_start_line);
-                    flush_paragraph(&mut para_lines, para_start_line, sec_id, &mut pending);
+                    flush_paragraph(
+                        &mut para_lines,
+                        para_start_line,
+                        sec_id,
+                        &mut para_count,
+                        &mut pending,
+                    );
                 }
                 continue;
             }
@@ -144,7 +165,13 @@ impl LanguageExtractor for MarkdownExtractor {
 
         if !para_lines.is_empty() {
             let sec_id = current_section_id(&active_stack, &mut sections, para_start_line);
-            flush_paragraph(&mut para_lines, para_start_line, sec_id, &mut pending);
+            flush_paragraph(
+                &mut para_lines,
+                para_start_line,
+                sec_id,
+                &mut para_count,
+                &mut pending,
+            );
         }
 
         for sec in &mut sections {
@@ -231,6 +258,7 @@ fn flush_paragraph(
     para_lines: &mut Vec<&str>,
     start_line: u32,
     section_id: usize,
+    para_count: &mut usize,
     pending: &mut Vec<PendingAnchor>,
 ) {
     if para_lines.is_empty() {
@@ -238,10 +266,11 @@ fn flush_paragraph(
     }
     let joined = para_lines.join(" ");
     para_lines.clear();
-    if pending.len() >= MAX_MD_ANCHORS {
+    if *para_count >= MAX_MD_PARAGRAPHS || pending.len() >= MAX_MD_ANCHORS {
         return;
     }
     if let Some(cleaned) = clean_anchor_text(&joined) {
+        *para_count += 1;
         pending.push(PendingAnchor {
             section_id,
             text: cleaned,

@@ -82,7 +82,7 @@ impl SearchEngine {
         store: &S,
         req: &RepoMapRequest<'_>,
     ) -> Result<RepoMapResult> {
-        repo_map::get_repo_map(store, &self.file_centrality, req)
+        repo_map::get_repo_map(store, &self.files, &self.file_centrality, req)
     }
 
     /// Incrementally updates the in-RAM prefix index and cached file metadata for a single

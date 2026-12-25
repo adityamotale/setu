@@ -251,6 +251,15 @@ pub(crate) fn search_anchored<S: StorageEngine>(
             .then(a.line.cmp(&b.line))
             .then(a.anchor_id.cmp(&b.anchor_id))
     });
+
+    // Prune weak token-only tail hits when an exact (>= 100) or strong phrase (>= 40) match exists.
+    if let Some(top_score) = hits.first().map(|h| h.score)
+        && top_score >= 40.0
+    {
+        let floor = top_score * 0.25;
+        hits.retain(|h| h.score >= floor);
+    }
+
     hits.truncate(limit);
     Ok(hits)
 }
@@ -466,12 +475,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(hits.len(), 3);
+        assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].anchor_id, AnchorId(3));
         assert_eq!(hits[1].anchor_id, AnchorId(2));
-        assert_eq!(hits[2].anchor_id, AnchorId(1));
         assert!(hits[0].score > hits[1].score);
-        assert!(hits[1].score > hits[2].score);
     }
 
     #[test]

@@ -332,29 +332,42 @@ fn walk_anchors(node: Node<'_>, owner_sym: Option<usize>, ctx: &mut WalkCtx<'_>)
                 .unwrap_or("");
             if UI_ATTRS.contains(&attr_name)
                 && let Some(val) = node.named_child(1)
-                && let Some(lit) = extract_jsx_attr_string(val, source)
             {
-                push_anchor(
-                    ctx.anchors,
-                    owner_sym,
-                    AnchorScope::UiText,
-                    lit,
-                    val.start_position().row as u32,
-                );
+                if let Some(lit) = extract_jsx_attr_string(val, source) {
+                    push_anchor(
+                        ctx.anchors,
+                        owner_sym,
+                        AnchorScope::UiText,
+                        lit,
+                        val.start_position().row as u32,
+                    );
+                } else if val.kind() == "jsx_expression" {
+                    walk_anchors(val, owner_sym, ctx);
+                }
             }
             return;
         }
         "call_expression" => {
             if let Some(func) = node.child_by_field_name("function")
-                && func.kind() == "member_expression"
-                && let Some(prop) = func.child_by_field_name("property")
-                && ROUTE_METHODS.contains(&node_text(prop, source))
                 && let Some(args) = node.child_by_field_name("arguments")
                 && let Some(first) = args.named_child(0)
                 && first.kind() == "string"
             {
+                let func_text = node_text(func, source);
                 let lit = strip_quotes(node_text(first, source));
-                if lit.starts_with('/') {
+                if is_i18n_call(func_text) {
+                    push_anchor(
+                        ctx.anchors,
+                        owner_sym,
+                        AnchorScope::I18n,
+                        lit,
+                        first.start_position().row as u32,
+                    );
+                } else if func.kind() == "member_expression"
+                    && let Some(prop) = func.child_by_field_name("property")
+                    && ROUTE_METHODS.contains(&node_text(prop, source))
+                    && lit.starts_with('/')
+                {
                     push_anchor(
                         ctx.anchors,
                         owner_sym,
@@ -453,6 +466,10 @@ fn extract_jsx_attr_string<'a>(val: Node<'_>, source: &'a [u8]) -> Option<&'a st
         return Some(strip_quotes(node_text(inner, source)));
     }
     None
+}
+
+fn is_i18n_call(func_text: &str) -> bool {
+    matches!(func_text, "t" | "i18n.t" | "i18next.t" | "translate")
 }
 
 fn is_env_object(node: Node<'_>, source: &[u8]) -> bool {
@@ -734,5 +751,33 @@ export function registerRoutes(app) {
         assert!(!extracted.anchors.iter().any(|a| a.text == "hello world"));
         assert!(!extracted.anchors.iter().any(|a| a.text == "debug log"));
         assert!(!extracted.anchors.iter().any(|a| a.text == "card-root"));
+    }
+
+    #[test]
+    fn extracts_i18n_calls_in_jsx_attrs_and_expressions() {
+        let src = r#"
+export const Picker = () => {
+  const hint = i18n.t("labels.hint");
+  return <div aria-label={t("labels.colorPicker")}>{hint}</div>;
+};
+"#;
+        let extracted = TsExtractor
+            .extract("src/Picker.tsx", src.as_bytes())
+            .expect("tsx i18n extract");
+        let picker_idx = extracted
+            .symbols
+            .iter()
+            .position(|s| s.name == "Picker")
+            .expect("Picker");
+        assert!(extracted.anchors.iter().any(|a| {
+            a.scope == AnchorScope::I18n
+                && a.text == "labels.colorPicker"
+                && a.owner == RawAnchorOwner::SymbolIndex(picker_idx)
+        }));
+        assert!(extracted.anchors.iter().any(|a| {
+            a.scope == AnchorScope::I18n
+                && a.text == "labels.hint"
+                && a.owner == RawAnchorOwner::SymbolIndex(picker_idx)
+        }));
     }
 }

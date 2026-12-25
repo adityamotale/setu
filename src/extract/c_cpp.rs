@@ -276,6 +276,13 @@ fn walk_node(node: Node<'_>, scope: Option<&str>, in_type_body: bool, ctx: &mut 
             };
             if let Some(body) = node.child_by_field_name("body") {
                 walk_anchors(body, owner, ctx);
+                // Recover subsequent top-level definitions swallowed by `#ifdef` brace mismatches.
+                if body.has_error() {
+                    let mut cursor = body.walk();
+                    for child in body.children(&mut cursor) {
+                        walk_node(child, scope, in_type_body, ctx);
+                    }
+                }
             }
         }
         _ => {
@@ -326,14 +333,40 @@ fn extract_fn_name(decl: Node<'_>, source: &[u8]) -> (String, bool) {
     }
 }
 
+fn is_c_error_call(callee: &str) -> bool {
+    let short = callee.rsplit("::").next().unwrap_or(callee);
+    let lower = short.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "error" | "perror" | "die" | "fatal" | "panic" | "warn" | "warnx" | "err" | "errx"
+    ) || lower.contains("invalid_with_msg")
+        || lower.ends_with("_error")
+        || lower.ends_with("_fatal")
+}
+
+fn unwrap_c_string_literal<'a>(node: Node<'_>, source: &'a [u8]) -> Option<(&'a str, u32)> {
+    match node.kind() {
+        "string_literal" => Some((
+            strip_quotes(node_text(node, source)),
+            node.start_position().row as u32,
+        )),
+        "call_expression" => {
+            let args = node.child_by_field_name("arguments")?;
+            let first = args.named_child(0)?;
+            unwrap_c_string_literal(first, source)
+        }
+        _ => None,
+    }
+}
+
 fn walk_anchors(node: Node<'_>, owner_sym: Option<usize>, ctx: &mut WalkCtx<'_>) {
     let source = ctx.source;
     if node.kind() == "call_expression"
         && let Some(func) = node.child_by_field_name("function")
+        && let Some(args) = node.child_by_field_name("arguments")
     {
         let callee = node_text(func, source).trim();
         if (callee == "getenv" || callee == "std::getenv")
-            && let Some(args) = node.child_by_field_name("arguments")
             && let Some(first) = args.named_child(0)
             && first.kind() == "string_literal"
         {
@@ -345,6 +378,18 @@ fn walk_anchors(node: Node<'_>, owner_sym: Option<usize>, ctx: &mut WalkCtx<'_>)
                 key,
                 first.start_position().row as u32,
             );
+        } else if callee == "fprintf"
+            && let Some(stream) = args.named_child(0)
+            && node_text(stream, source).trim() == "stderr"
+            && let Some(fmt) = args.named_child(1)
+            && let Some((msg, line)) = unwrap_c_string_literal(fmt, source)
+        {
+            push_anchor(ctx.anchors, owner_sym, AnchorScope::ErrorMsg, msg, line);
+        } else if is_c_error_call(callee)
+            && let Some(first) = args.named_child(0)
+            && let Some((msg, line)) = unwrap_c_string_literal(first, source)
+        {
+            push_anchor(ctx.anchors, owner_sym, AnchorScope::ErrorMsg, msg, line);
         }
     }
 
@@ -534,5 +579,41 @@ enum Status { Ok, Err };
                 .any(|a| a.scope == AnchorScope::ConfigEnv && a.text == "PORT")
         );
         assert!(!out.symbols.iter().any(|s| s.name == "Ghost"));
+    }
+
+    #[test]
+    fn recovers_functions_after_ifdef_brace_mismatch_and_extracts_error_anchors() {
+        let src = r#"
+static void tricky(int flag) {
+  if (flag) {
+#ifdef USE_ALT
+    if (flag > 1) {
+      return;
+    } else {
+#endif
+      return;
+    }
+#ifdef USE_ALT
+  }
+#endif
+}
+
+jv jv_dump_string(jv x, int flags) {
+  return jv_invalid_with_msg(jv_string("Equality check too deep"));
+}
+"#;
+        let out = CExtractor
+            .extract("src/jv_print.c", src.as_bytes())
+            .expect("c extract recovery");
+        let dump_idx = out
+            .symbols
+            .iter()
+            .position(|s| s.name == "jv_dump_string")
+            .expect("jv_dump_string recovered");
+        assert!(out.anchors.iter().any(|a| {
+            a.scope == AnchorScope::ErrorMsg
+                && a.text == "Equality check too deep"
+                && a.owner == RawAnchorOwner::SymbolIndex(dump_idx)
+        }));
     }
 }

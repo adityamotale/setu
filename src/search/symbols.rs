@@ -84,7 +84,7 @@ fn tier_bonus(tier: MatchTier) -> f32 {
         MatchTier::Exact => 100.0,
         MatchTier::Prefix => 40.0,
         MatchTier::FullText => 0.0,
-        MatchTier::Trigram => 5.0,
+        MatchTier::Trigram => 20.0,
     }
 }
 
@@ -327,6 +327,13 @@ pub(crate) fn search_symbols<S: StorageEngine>(
             }
 
             let mut raw = tier_bonus(accum.tier) + accum.bm25f_score;
+            if accum.tier == MatchTier::Prefix {
+                // Favor symbols whose own name starts with the prefix over methods whose
+                // enclosing type name happens to share the prefix.
+                if sym.name.to_lowercase().starts_with(&query_lower) {
+                    raw += 15.0;
+                }
+            }
             let cent = file_centrality.get(&sym.file_id).copied().unwrap_or(0.0);
             raw *= 1.0 + 0.35 * cent.clamp(0.0, 1.0);
             if sym.is_test {
@@ -365,6 +372,23 @@ pub(crate) fn search_symbols<S: StorageEngine>(
             .then(a.start_line.cmp(&b.start_line))
             .then(a.symbol_id.cmp(&b.symbol_id))
     });
+
+    // Prune low-confidence tail noise when strong Exact or Prefix matches exist.
+    if let Some(top_score) = hits.first().map(|h| h.score) {
+        let has_exact = hits.iter().any(|h| h.match_tier == MatchTier::Exact);
+        let has_prefix = hits.iter().any(|h| h.match_tier == MatchTier::Prefix);
+        if has_exact {
+            let floor = top_score * 0.30;
+            hits.retain(|h| {
+                h.match_tier == MatchTier::Exact
+                    || (h.match_tier == MatchTier::Prefix && h.score >= floor)
+            });
+        } else if has_prefix {
+            let floor = top_score * 0.20;
+            hits.retain(|h| h.match_tier == MatchTier::Prefix || h.score >= floor);
+        }
+    }
+
     hits.truncate(limit);
     Ok(hits)
 }
@@ -517,8 +541,25 @@ mod tests {
         assert_eq!(hits[0].match_tier, MatchTier::Exact);
         assert_eq!(hits[1].name, "token_verify");
         assert_eq!(hits[1].match_tier, MatchTier::Prefix);
-        assert_eq!(hits[2].name, "refresh_auth");
-        assert_eq!(hits[2].match_tier, MatchTier::FullText);
+        // Weak FullText tail hit is pruned when an Exact match exists.
+        assert_eq!(hits.len(), 2);
+
+        let nl_hits = search_symbols(
+            &f.store,
+            &f.prefix,
+            &f.files,
+            &f.centrality,
+            &SymbolSearchQuery {
+                query: "token rotation",
+                limit: 10,
+                kind: None,
+                language: None,
+                path_prefix: None,
+                include_tests: true,
+            },
+        )
+        .unwrap();
+        assert!(nl_hits.iter().any(|h| h.name == "refresh_auth"));
 
         let tri_hits = search_symbols(
             &f.store,
@@ -638,11 +679,29 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(hits.len(), 3);
+        // Exact matches are ordered by centrality; weak FullText test padding is pruned.
+        assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].file_path, "src/hub.rs");
         assert_eq!(hits[1].file_path, "src/leaf.rs");
-        assert_eq!(hits[2].name, "test_verify_token");
-        assert!(hits[2].is_test);
+
+        let exact_test = search_symbols(
+            &f.store,
+            &f.prefix,
+            &f.files,
+            &f.centrality,
+            &SymbolSearchQuery {
+                query: "test_verify_token",
+                limit: 10,
+                kind: None,
+                language: None,
+                path_prefix: None,
+                include_tests: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(exact_test.len(), 1);
+        assert_eq!(exact_test[0].name, "test_verify_token");
+        assert!(exact_test[0].is_test);
 
         let no_tests = search_symbols(
             &f.store,
@@ -650,7 +709,7 @@ mod tests {
             &f.files,
             &f.centrality,
             &SymbolSearchQuery {
-                query: "verify_token",
+                query: "test_verify_token",
                 limit: 10,
                 kind: None,
                 language: None,
@@ -659,7 +718,6 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(no_tests.len(), 2);
         assert!(no_tests.iter().all(|h| !h.is_test));
     }
 

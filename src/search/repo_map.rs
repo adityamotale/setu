@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use crate::error::Result;
 use crate::traits::StorageEngine;
-use crate::types::{FileId, Symbol, SymbolKind};
+use crate::types::{FileId, FileMeta, Symbol, SymbolKind};
 
 use super::symbols::normalize_path_prefix;
 
@@ -118,6 +118,7 @@ fn format_symbol_line(sym: &Symbol) -> String {
 /// Guarantees `result.estimated_tokens <= req.max_tokens.clamp(64, 16_000)`.
 pub(crate) fn get_repo_map<S: StorageEngine>(
     store: &S,
+    files: &HashMap<FileId, FileMeta>,
     file_centrality: &HashMap<FileId, f32>,
     req: &RepoMapRequest<'_>,
 ) -> Result<RepoMapResult> {
@@ -125,7 +126,7 @@ pub(crate) fn get_repo_map<S: StorageEngine>(
     let norm_prefix = req.path_prefix.map(normalize_path_prefix);
 
     let mut matched_files = Vec::new();
-    for file in store.list_files()? {
+    for file in files.values() {
         if let Some(ref prefix) = norm_prefix
             && !prefix.is_empty()
             && !file.path.starts_with(prefix.as_str())
@@ -306,8 +307,16 @@ mod tests {
         centrality.insert(FileId(0), 0.1_f32);
         centrality.insert(FileId(3), 0.5_f32);
 
+        let files: HashMap<FileId, FileMeta> = store
+            .list_files()
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.id, f))
+            .collect();
+
         let res = get_repo_map(
             &store,
+            &files,
             &centrality,
             &RepoMapRequest {
                 path_prefix: None,
@@ -327,6 +336,7 @@ mod tests {
 
         let with_tests = get_repo_map(
             &store,
+            &files,
             &centrality,
             &RepoMapRequest {
                 path_prefix: None,
@@ -340,6 +350,7 @@ mod tests {
 
         let scoped = get_repo_map(
             &store,
+            &files,
             &centrality,
             &RepoMapRequest {
                 path_prefix: Some("./web/"),
@@ -364,6 +375,7 @@ mod tests {
         // Empty store.
         let empty = get_repo_map(
             &store,
+            &HashMap::new(),
             &HashMap::new(),
             &RepoMapRequest {
                 path_prefix: None,
@@ -408,8 +420,16 @@ mod tests {
             })
             .unwrap();
 
+        let files: HashMap<FileId, FileMeta> = store
+            .list_files()
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.id, f))
+            .collect();
+
         let tight = get_repo_map(
             &store,
+            &files,
             &HashMap::new(),
             &RepoMapRequest {
                 path_prefix: None,
@@ -424,6 +444,7 @@ mod tests {
         // Unmatched prefix.
         let miss = get_repo_map(
             &store,
+            &files,
             &HashMap::new(),
             &RepoMapRequest {
                 path_prefix: Some("does/not/exist"),

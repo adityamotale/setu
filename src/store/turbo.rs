@@ -86,8 +86,20 @@ impl TurboStore {
     /// `CapacityHint` sized from `estimated_files` so small repos stay lean and large repos avoid
     /// repeated `mmap` resizes.
     pub(crate) fn open_with_estimate(dir: &Path, estimated_files: usize) -> Result<Self> {
-        let estimated_keys = estimated_files.saturating_mul(8).clamp(512, 65_536);
-        let hint = CapacityHint::new().with_kv(estimated_keys, 16, 1024);
+        let estimated_keys = estimated_files.saturating_mul(8).clamp(512, 262_144);
+        Self::open_with_key_hint(dir, estimated_keys, 1024)
+    }
+
+    /// Opens or creates a TurboFox database in `dir` sized from an explicit key count and average
+    /// value size.
+    pub(crate) fn open_with_key_hint(
+        dir: &Path,
+        estimated_keys: usize,
+        avg_val_bytes: usize,
+    ) -> Result<Self> {
+        let keys = estimated_keys.clamp(512, 262_144);
+        let val_len = avg_val_bytes.clamp(64, 4_096);
+        let hint = CapacityHint::new().with_kv(keys, 16, val_len);
         let cfg = TurboCfg::manual(dir)
             .with_lookup_cache(true)
             .with_capacity_hint(hint);
@@ -670,7 +682,6 @@ impl StorageEngine for TurboStore {
                 self.put_chunked(&key, &encoded)?;
             }
         }
-
         Ok(())
     }
 

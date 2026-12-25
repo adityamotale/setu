@@ -5,9 +5,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use crate::error::Result;
+use crate::error::{Result, SetuError};
 use crate::extract;
 use crate::graph::{GraphEngine, InspectRequest, InspectResult};
 use crate::index;
@@ -38,11 +38,14 @@ pub(crate) struct SyncStats {
 /// Persistent workspace index pairing `TurboStore` with a warm in-RAM `SearchEngine`.
 pub(crate) struct WorkspaceIndex {
     repo_root: PathBuf,
-    store: TurboStore,
+    db_dir: PathBuf,
+    store: Option<TurboStore>,
     search: SearchEngine,
     next_file_id: u32,
     next_symbol_id: u32,
     next_anchor_id: u32,
+    last_sync: Option<Instant>,
+    sync_cooldown: Duration,
 }
 
 impl WorkspaceIndex {
@@ -56,26 +59,59 @@ impl WorkspaceIndex {
         let search = SearchEngine::from_store(&store)?;
         Ok(Self {
             repo_root: repo_root.to_path_buf(),
-            store,
+            db_dir: db_dir.to_path_buf(),
+            store: Some(store),
             search,
             next_file_id,
             next_symbol_id,
             next_anchor_id,
+            last_sync: None,
+            sync_cooldown: Duration::ZERO,
         })
+    }
+
+    fn store(&self) -> Result<&TurboStore> {
+        self.store
+            .as_ref()
+            .ok_or_else(|| SetuError::Storage("workspace store unavailable".to_string()))
+    }
+
+    fn store_mut(&mut self) -> Result<&mut TurboStore> {
+        self.store
+            .as_mut()
+            .ok_or_else(|| SetuError::Storage("workspace store unavailable".to_string()))
+    }
+
+    /// Configures the minimum elapsed time between consecutive incremental `sync()` walks.
+    ///
+    /// Startup sync always runs immediately while `last_sync` is `None`.
+    pub(crate) fn set_sync_cooldown(&mut self, cooldown: Duration) {
+        self.sync_cooldown = cooldown;
     }
 
     /// Synchronizes the index with files on disk under `self.repo_root`.
     ///
     /// Uses parallel extraction and `bulk_index` on an empty store (cold start). On a populated
     /// store, skips unchanged files via `(size_bytes, modified_unix_secs)` and `content_hash`,
-    /// re-indexing only added, modified, or removed files.
+    /// re-indexing only added, modified, or removed files. When `sync_cooldown` is non-zero,
+    /// returns immediately if less than `sync_cooldown` has elapsed since the previous sync.
     pub(crate) fn sync(&mut self) -> Result<SyncStats> {
+        if !self.sync_cooldown.is_zero()
+            && self
+                .last_sync
+                .is_some_and(|t| t.elapsed() < self.sync_cooldown)
+        {
+            return Ok(SyncStats::default());
+        }
+
         let start = Instant::now();
         let discovered = io::walk_repo(&self.repo_root)?;
-        let existing_files = self.store.list_files()?;
+        let existing_files = self.store()?.list_files()?;
 
         if existing_files.is_empty() {
-            return self.cold_sync(&discovered, start);
+            let stats = self.cold_sync(&discovered, start)?;
+            self.last_sync = Some(Instant::now());
+            return Ok(stats);
         }
 
         let stored_by_path: HashMap<String, FileMeta> = existing_files
@@ -91,7 +127,7 @@ impl WorkspaceIndex {
         for meta in stored_by_path.values() {
             if !discovered_paths.contains(meta.path.as_str()) {
                 let old_sym_ids = self.file_symbol_ids(meta.id)?;
-                self.store.remove_file(meta.id)?;
+                self.store_mut()?.remove_file(meta.id)?;
                 self.search.remove_file(meta.id, &old_sym_ids);
                 stats.removed += 1;
                 stats.removed_paths.push(meta.path.clone());
@@ -110,7 +146,7 @@ impl WorkspaceIndex {
 
                 let Some(bytes) = io::read_source_file(&disc.abs_path, io::MAX_FILE_BYTES)? else {
                     let old_sym_ids = self.file_symbol_ids(stored.id)?;
-                    self.store.remove_file(stored.id)?;
+                    self.store_mut()?.remove_file(stored.id)?;
                     self.search.remove_file(stored.id, &old_sym_ids);
                     stats.removed += 1;
                     stats.removed_paths.push(stored.path.clone());
@@ -143,7 +179,7 @@ impl WorkspaceIndex {
                 );
                 let meta = batch.file.clone();
                 let new_syms = batch.symbols.clone();
-                self.store.upsert_file_index(batch)?;
+                self.store_mut()?.upsert_file_index(batch)?;
                 self.search
                     .update_file_symbols(meta, &old_sym_ids, &new_syms);
                 stats.updated += 1;
@@ -174,16 +210,17 @@ impl WorkspaceIndex {
                 );
                 let meta = batch.file.clone();
                 let new_syms = batch.symbols.clone();
-                self.store.upsert_file_index(batch)?;
+                self.store_mut()?.upsert_file_index(batch)?;
                 self.search.update_file_symbols(meta, &[], &new_syms);
                 stats.added += 1;
             }
         }
 
         if stats.added > 0 || stats.updated > 0 || stats.removed > 0 {
-            self.store.flush()?;
+            self.store_mut()?.flush()?;
         }
 
+        self.last_sync = Some(Instant::now());
         stats.elapsed_ms = start.elapsed().as_millis();
         Ok(stats)
     }
@@ -208,6 +245,8 @@ impl WorkspaceIndex {
         let mut batches = Vec::with_capacity(extracted.len());
         let mut import_storage: Vec<(FileId, String, Vec<String>)> =
             Vec::with_capacity(extracted.len());
+        let mut total_syms = 0usize;
+        let mut total_ancs = 0usize;
 
         for (((lang, rel_path, _), (hash, mtime, size)), res) in
             inputs.iter().zip(meta_inputs).zip(extracted)
@@ -230,6 +269,8 @@ impl WorkspaceIndex {
                             imports: Vec::new(),
                         },
                     );
+                    total_syms += batch.symbols.len();
+                    total_ancs += batch.anchors.len();
                     import_storage.push((file_id, rel_path.clone(), imports));
                     batches.push(batch);
                 }
@@ -253,10 +294,43 @@ impl WorkspaceIndex {
         centrality_pairs.sort_unstable_by_key(|(id, _)| *id);
 
         let added = batches.len();
-        self.store.bulk_index(batches)?;
-        self.store.put_centrality(&centrality_pairs)?;
-        self.store.flush()?;
-        self.search = SearchEngine::from_store_with_centrality(&self.store, centrality)?;
+        // Estimate the actual KV key count so a fresh store allocates the right capacity once.
+        let estimated_keys = {
+            let mut sym_toks: HashSet<&str> = HashSet::new();
+            let mut tri_keys: HashSet<[u8; 3]> = HashSet::new();
+            let mut anc_toks: HashSet<&str> = HashSet::new();
+            for b in &batches {
+                for (tok, _) in &b.symbol_postings {
+                    sym_toks.insert(tok.as_str());
+                }
+                for (tri, _) in &b.trigram_postings {
+                    tri_keys.insert(*tri);
+                }
+                for (tok, _) in &b.anchor_postings {
+                    anc_toks.insert(tok.as_str());
+                }
+            }
+            // f:* + fp:* + sb:* + ab:* + inv:* + tri:* + anc:* + meta keys
+            added.saturating_mul(2)
+                + total_syms.div_ceil(16)
+                + total_ancs.div_ceil(16)
+                + sym_toks.len()
+                + tri_keys.len()
+                + anc_toks.len()
+                + 16
+        };
+        // Close the placeholder empty store so TurboFox allocates the exact capacity once.
+        self.store = None;
+        let _ = std::fs::remove_dir_all(&self.db_dir);
+        std::fs::create_dir_all(&self.db_dir)?;
+        let fresh_store = TurboStore::open_with_key_hint(&self.db_dir, estimated_keys, 512)?;
+        self.store = Some(fresh_store);
+
+        self.store_mut()?.bulk_index(batches)?;
+        self.store_mut()?.put_centrality(&centrality_pairs)?;
+        self.store_mut()?.flush()?;
+        let search = SearchEngine::from_store_with_centrality(self.store()?, centrality)?;
+        self.search = search;
 
         Ok(SyncStats {
             added,
@@ -270,7 +344,7 @@ impl WorkspaceIndex {
 
     fn file_symbol_ids(&self, file_id: FileId) -> Result<Vec<SymbolId>> {
         Ok(self
-            .store
+            .store()?
             .get_file_symbols(file_id)?
             .into_iter()
             .map(|s| s.id)
@@ -352,17 +426,17 @@ impl WorkspaceIndex {
 
     /// Executes a tiered F1 symbol search against the warm index.
     pub(crate) fn search_symbols(&self, req: &SymbolSearchQuery<'_>) -> Result<Vec<SymbolHit>> {
-        self.search.search_symbols(&self.store, req)
+        self.search.search_symbols(self.store()?, req)
     }
 
     /// Executes an AST-scoped anchor search against the warm index.
     pub(crate) fn search_anchored(&self, req: &AnchorSearchQuery<'_>) -> Result<Vec<AnchorHit>> {
-        self.search.search_anchored(&self.store, req)
+        self.search.search_anchored(self.store()?, req)
     }
 
     /// Renders a centrality-ranked AST skeleton within `req.max_tokens`.
     pub(crate) fn get_repo_map(&self, req: &RepoMapRequest<'_>) -> Result<RepoMapResult> {
-        self.search.get_repo_map(&self.store, req)
+        self.search.get_repo_map(self.store()?, req)
     }
 
     /// Resolves a symbol's incoming/outgoing call and reference graph via `graph` and `lsp`.
@@ -372,7 +446,11 @@ impl WorkspaceIndex {
         lsp: &mut LspPool,
         req: &InspectRequest<'_>,
     ) -> Result<InspectResult> {
-        graph.inspect_symbol(&mut self.store, lsp, req)
+        let store = self
+            .store
+            .as_mut()
+            .ok_or_else(|| SetuError::Storage("workspace store unavailable".to_string()))?;
+        graph.inspect_symbol(store, lsp, req)
     }
 
     /// Returns the canonical repository root path associated with this index.

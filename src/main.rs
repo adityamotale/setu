@@ -21,7 +21,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::daemon::{DaemonConfig, resolve_repo_paths, run_daemon, run_stdio_shim};
+use crate::daemon::{
+    DEFAULT_SYNC_COOLDOWN, DaemonConfig, resolve_repo_paths, run_daemon, run_stdio_shim,
+};
 use crate::search::{AnchorSearchQuery, RepoMapRequest, SymbolSearchQuery};
 use crate::workspace::WorkspaceIndex;
 
@@ -263,6 +265,7 @@ fn main() {
             if let Err(err) = run_daemon(DaemonConfig {
                 paths,
                 idle_timeout,
+                sync_cooldown: DEFAULT_SYNC_COOLDOWN,
             }) {
                 eprintln!("daemon error: {err}");
                 std::process::exit(1);

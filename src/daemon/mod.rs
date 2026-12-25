@@ -6,7 +6,7 @@ mod server;
 mod shim;
 
 pub(crate) use paths::resolve_repo_paths;
-pub(crate) use server::{DaemonConfig, run_daemon};
+pub(crate) use server::{DEFAULT_SYNC_COOLDOWN, DaemonConfig, run_daemon};
 pub(crate) use shim::run_stdio_shim;
 
 #[cfg(test)]
@@ -21,7 +21,7 @@ mod tests {
 
     use super::ipc::LocalStream;
     use super::paths::{RepoPaths, resolve_repo_paths};
-    use super::server::{DaemonConfig, run_daemon};
+    use super::server::{DEFAULT_SYNC_COOLDOWN, DaemonConfig, run_daemon};
 
     struct TempDirGuard(PathBuf);
 
@@ -104,6 +104,7 @@ mod tests {
         let cfg = DaemonConfig {
             paths: paths.clone(),
             idle_timeout: Duration::from_millis(150),
+            sync_cooldown: DEFAULT_SYNC_COOLDOWN,
         };
         let handle = thread::spawn(move || run_daemon(cfg));
 
@@ -136,6 +137,7 @@ mod tests {
         let cfg = DaemonConfig {
             paths: paths.clone(),
             idle_timeout: Duration::from_millis(200),
+            sync_cooldown: Duration::ZERO,
         };
         let handle = thread::spawn(move || run_daemon(cfg));
 

@@ -10,7 +10,11 @@ use crate::types::Language;
 /// Classifies `path` into a `Language`, returning `Language::Unknown` when unrecognized.
 pub(crate) fn detect_language(path: &Path) -> Language {
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-        if name.eq_ignore_ascii_case("makefile") || name.eq_ignore_ascii_case("gnumakefile") {
+        if name.eq_ignore_ascii_case("makefile")
+            || name.eq_ignore_ascii_case("gnumakefile")
+            || name.eq_ignore_ascii_case("makefile.am")
+            || name.eq_ignore_ascii_case("makefile.in")
+        {
             return Language::Makefile;
         }
         if name.eq_ignore_ascii_case(".env")
@@ -83,7 +87,7 @@ pub(crate) fn detect_language(path: &Path) -> Language {
         || ext.eq_ignore_ascii_case("hxx")
     {
         Language::Cpp
-    } else if ext.eq_ignore_ascii_case("mk") {
+    } else if ext.eq_ignore_ascii_case("mk") || ext.eq_ignore_ascii_case("am") {
         Language::Makefile
     } else {
         Language::Unknown
@@ -141,6 +145,15 @@ mod tests {
         );
         assert_eq!(detect_language(Path::new("makefile")), Language::Makefile);
         assert_eq!(detect_language(Path::new("rules.mk")), Language::Makefile);
+        assert_eq!(
+            detect_language(Path::new("Makefile.am")),
+            Language::Makefile
+        );
+        assert_eq!(
+            detect_language(Path::new("Makefile.in")),
+            Language::Makefile
+        );
+        assert_eq!(detect_language(Path::new("build.am")), Language::Makefile);
 
         // Negative cases
         assert_eq!(detect_language(Path::new("Dockerfile")), Language::Unknown);
