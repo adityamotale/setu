@@ -1,0 +1,61 @@
+{
+  "suite": "tier2_live_ab",
+  "description": "Compact cold-start read-only A/B suite comparing baseline agent tooling vs Setu MCP",
+  "tasks": [
+    {
+      "id": "excalidraw_ui_anchor",
+      "category": "anchor_disambiguation",
+      "repo_id": "excalidraw",
+      "prompt": "Find the exact TSX file, 1-based line number, and enclosing React component that renders the i18n label \"labels.colorPicker\". Be concise and do not modify any files.",
+      "expected_files": [
+        "ColorPicker/Picker.tsx"
+      ],
+      "expected_substrings": [
+        "Picker.tsx",
+        "152",
+        "Picker"
+      ]
+    },
+    {
+      "id": "caddy_nl_architecture",
+      "category": "cold_start_nl_navigation",
+      "repo_id": "caddy",
+      "prompt": "Locate the core Go method responsible for handling incoming HTTP requests in the reverse proxy module (including request preparation and retry/proxying loop). Report the exact relative file path, receiver and method name, and 1-based starting line number. Be concise and do not modify any files.",
+      "expected_files": [
+        "modules/caddyhttp/reverseproxy/reverseproxy.go"
+      ],
+      "expected_substrings": [
+        "reverseproxy.go",
+        "ServeHTTP",
+        "673"
+      ]
+    },
+    {
+      "id": "setu_blast_radius",
+      "category": "call_graph_impact_analysis",
+      "repo_id": "setu",
+      "prompt": "Identify every non-test caller of the function hash_content in this repository. For each caller, list its exact function name, relative file path, and 1-based line number(s). Be concise and do not modify any files.",
+      "expected_files": [
+        "src/workspace.rs",
+        "src/store/turbo.rs",
+        "src/daemon/paths.rs",
+        "src/lsp/pool.rs"
+      ],
+      "expected_substrings": [
+        "sync",
+        "cold_sync",
+        "path_bucket_key",
+        "token_key",
+        "resolve_repo_paths",
+        "prepare_document",
+        "156",
+        "191",
+        "238",
+        "44",
+        "54",
+        "58",
+        "242"
+      ]
+    }
+  ]
+}
