@@ -4,7 +4,24 @@
   "model": "cli-default",
   "binary": "/home/penguin/setu/target/release/setu",
   "print_timeout_seconds": 180,
-  "timestamp_utc": "2026-12-25T07:37:45Z",
+  "timestamp_utc": "2026-12-25T07:55:39Z",
+  "calibrations": {
+    "caddy": {
+      "arm_a_init_s": 10.01,
+      "arm_b_init_s": 9.25,
+      "arm_b_prewarm_s": 2.05
+    },
+    "excalidraw": {
+      "arm_a_init_s": 9.4,
+      "arm_b_init_s": 9.56,
+      "arm_b_prewarm_s": 10.83
+    },
+    "setu": {
+      "arm_a_init_s": 9.6,
+      "arm_b_init_s": 8.85,
+      "arm_b_prewarm_s": 0.28
+    }
+  },
   "results": [
     {
       "task_id": "excalidraw_ui_anchor",
@@ -23,23 +40,25 @@
           "Picker"
         ],
         "missing_checks": [],
-        "input_tokens": 20300,
-        "output_tokens": 359,
-        "thinking_tokens": 133,
-        "cache_read_tokens": 24821,
-        "total_tokens": 20659,
+        "input_tokens": 22497,
+        "output_tokens": 532,
+        "thinking_tokens": 231,
+        "cache_read_tokens": 37542,
+        "total_tokens": 23029,
         "num_turns": 1,
-        "tool_calls_total": 2,
+        "tool_calls_total": 3,
         "setu_calls": 0,
-        "grep_or_rg_calls": 1,
+        "grep_or_rg_calls": 2,
         "file_read_calls": 1,
         "other_calls": 0,
         "unique_files_read": 1,
         "unique_files_list": [
           "packages/excalidraw/components/ColorPicker/Picker.tsx"
         ],
-        "duration_seconds": 8.12,
-        "conversation_id": "35644ff0-d8c9-441a-9c7b-6f4881506e0a",
+        "init_baseline_s": 9.4,
+        "raw_duration_s": 19.84,
+        "net_task_s": 10.44,
+        "conversation_id": "4081eb86-a621-44b6-ae16-182122b2fb3b",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -48,16 +67,22 @@
             "step": 1,
             "tool": "run_command",
             "category": "grep",
-            "target": "git grep -n \"labels.colorPicker\" -- \"*.tsx\""
+            "target": "rg -n \"labels\\.colorPicker\" --glob '*.tsx' --glob '*.ts'"
           },
           {
             "step": 2,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n \"labels\\.colorPicker\" -- \"*.tsx\" \"*.ts\""
+          },
+          {
+            "step": 3,
             "tool": "read_file",
             "category": "file_read",
             "target": "packages/excalidraw/components/ColorPicker/Picker.tsx"
           }
         ],
-        "response_preview": "- **File:** [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) - **Line:** 152 - **Component:** `Picker` (`export const Picker = React.forwardRef(...)`) - **JSX:** `<div role=\"dialog\" aria-modal=\"true\" aria-label={t(\"labels.colorPicker\")}>`",
+        "response_preview": "- File: [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) (`packages/excalidraw/components/ColorPicker/Picker.tsx`) - Line: `152` - Component: `Picker` (`React.forwardRef` at line `52`) - JSX: `<div role=\"dialog\" aria-modal=\"true\" aria-label={t(\"labels.colorPicker\")}>`",
         "error": ""
       },
       "arm_b": {
@@ -73,38 +98,41 @@
           "Picker"
         ],
         "missing_checks": [],
-        "input_tokens": 22906,
-        "output_tokens": 575,
-        "thinking_tokens": 286,
-        "cache_read_tokens": 38726,
-        "total_tokens": 23481,
+        "input_tokens": 21837,
+        "output_tokens": 614,
+        "thinking_tokens": 324,
+        "cache_read_tokens": 40638,
+        "total_tokens": 22451,
         "num_turns": 1,
         "tool_calls_total": 3,
-        "setu_calls": 0,
-        "grep_or_rg_calls": 2,
-        "file_read_calls": 1,
+        "setu_calls": 1,
+        "grep_or_rg_calls": 0,
+        "file_read_calls": 2,
         "other_calls": 0,
-        "unique_files_read": 1,
+        "unique_files_read": 2,
         "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
           "packages/excalidraw/components/ColorPicker/Picker.tsx"
         ],
-        "duration_seconds": 25.46,
-        "conversation_id": "b3fa1117-568d-447e-bca4-83688cc4dea9",
+        "init_baseline_s": 9.56,
+        "raw_duration_s": 18.31,
+        "net_task_s": 8.75,
+        "conversation_id": "d6f081aa-7392-42cc-9351-a89b4baa4549",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
-        "setu_tool_seen_in_trace": false,
+        "setu_tool_seen_in_trace": true,
         "trace": [
           {
             "step": 1,
-            "tool": "run_command",
-            "category": "grep",
-            "target": "rg -n \"labels\\.colorPicker\""
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
           },
           {
             "step": 2,
-            "tool": "run_command",
-            "category": "grep",
-            "target": "git grep -n \"labels\\.colorPicker\""
+            "tool": "setu:search_anchored",
+            "category": "setu",
+            "target": "labels.colorPicker"
           },
           {
             "step": 3,
@@ -113,7 +141,7 @@
             "target": "packages/excalidraw/components/ColorPicker/Picker.tsx"
           }
         ],
-        "response_preview": "- **File:** [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) (`packages/excalidraw/components/ColorPicker/Picker.tsx`) - **Line:** `152` - **Component:** `Picker` (`React.forwardRef` starting at line `52`) - **Code:** `<div role=\"dialog\" aria-modal=\"true\" aria-label={t(\"labels.colorPicker\")}>`",
+        "response_preview": "- **File:** [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) (`packages/excalidraw/components/ColorPicker/Picker.tsx`) - **Line:** `152` - **Component:** `Picker` (`export const Picker = React.forwardRef(...)`) - **JSX:** `<div role=\"dialog\" aria-modal=\"true\" aria-label={t(\"labels.colorPicker\")}>`",
         "error": ""
       }
     },
@@ -134,11 +162,11 @@
           "673"
         ],
         "missing_checks": [],
-        "input_tokens": 22527,
-        "output_tokens": 506,
-        "thinking_tokens": 251,
-        "cache_read_tokens": 28798,
-        "total_tokens": 23033,
+        "input_tokens": 22632,
+        "output_tokens": 435,
+        "thinking_tokens": 165,
+        "cache_read_tokens": 28771,
+        "total_tokens": 23067,
         "num_turns": 1,
         "tool_calls_total": 2,
         "setu_calls": 0,
@@ -149,8 +177,10 @@
         "unique_files_list": [
           "modules/caddyhttp/reverseproxy/reverseproxy.go"
         ],
-        "duration_seconds": 10.67,
-        "conversation_id": "e591769c-2c1e-48c7-b799-9d22acfb0589",
+        "init_baseline_s": 10.01,
+        "raw_duration_s": 18.4,
+        "net_task_s": 8.39,
+        "conversation_id": "2b160440-ab8f-4e9c-8dee-939bc4af85e1",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -159,7 +189,7 @@
             "step": 1,
             "tool": "run_command",
             "category": "grep",
-            "target": "grep -n \"func .*ServeHTTP\" modules/caddyhttp/reverseproxy/reverseproxy.go"
+            "target": "grep -n \"func (h \\*Handler) ServeHTTP\" modules/caddyhttp/reverseproxy/reverseproxy.go"
           },
           {
             "step": 2,
@@ -168,7 +198,7 @@
             "target": "modules/caddyhttp/reverseproxy/reverseproxy.go"
           }
         ],
-        "response_preview": "- **File:** [reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L673) (`modules/caddyhttp/reverseproxy/reverseproxy.go`) - **Method:** `func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error` - **Starting line:** `673` It prepares the incoming request via `h.prepareRequest` and runs the retry/pro...",
+        "response_preview": "- **File:** [modules/caddyhttp/reverseproxy/reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L673) - **Method:** `func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error` - **Starting line:** 673 It handles request preparation (`h.prepareRequest`), HTTP/2 and HTTP/3 extended CONNECT WebSocket re...",
         "error": ""
       },
       "arm_b": {
@@ -184,41 +214,50 @@
           "673"
         ],
         "missing_checks": [],
-        "input_tokens": 22966,
-        "output_tokens": 465,
-        "thinking_tokens": 259,
-        "cache_read_tokens": 29590,
-        "total_tokens": 23431,
+        "input_tokens": 28656,
+        "output_tokens": 939,
+        "thinking_tokens": 710,
+        "cache_read_tokens": 41040,
+        "total_tokens": 29595,
         "num_turns": 1,
-        "tool_calls_total": 2,
+        "tool_calls_total": 3,
         "setu_calls": 0,
-        "grep_or_rg_calls": 1,
-        "file_read_calls": 1,
+        "grep_or_rg_calls": 0,
+        "file_read_calls": 3,
         "other_calls": 0,
-        "unique_files_read": 1,
+        "unique_files_read": 2,
         "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json",
           "modules/caddyhttp/reverseproxy/reverseproxy.go"
         ],
-        "duration_seconds": 8.86,
-        "conversation_id": "87272e0d-282a-4c65-9981-da0311f8354f",
+        "init_baseline_s": 9.25,
+        "raw_duration_s": 16.85,
+        "net_task_s": 7.6,
+        "conversation_id": "7d3b9adf-104b-419c-b8ee-068ea5a1989a",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
         "setu_tool_seen_in_trace": false,
         "trace": [
           {
             "step": 1,
-            "tool": "run_command",
-            "category": "grep",
-            "target": "grep -n \"func.*ServeHTTP(\" modules/caddyhttp/reverseproxy/reverseproxy.go"
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json"
           },
           {
             "step": 2,
             "tool": "read_file",
             "category": "file_read",
             "target": "modules/caddyhttp/reverseproxy/reverseproxy.go"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/reverseproxy/reverseproxy.go"
           }
         ],
-        "response_preview": "- **File:** [reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L673) (`modules/caddyhttp/reverseproxy/reverseproxy.go`) - **Receiver & Method:** `(h *Handler) ServeHTTP` - **Starting line:** `673`",
+        "response_preview": "- **File:** [modules/caddyhttp/reverseproxy/reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L673) - **Method:** `(h *Handler) ServeHTTP` - **Line:** `673`",
         "error": ""
       }
     },
@@ -252,16 +291,16 @@
           "242"
         ],
         "missing_checks": [],
-        "input_tokens": 26781,
-        "output_tokens": 1404,
-        "thinking_tokens": 646,
-        "cache_read_tokens": 59754,
-        "total_tokens": 28185,
+        "input_tokens": 27901,
+        "output_tokens": 1446,
+        "thinking_tokens": 640,
+        "cache_read_tokens": 61204,
+        "total_tokens": 29347,
         "num_turns": 1,
         "tool_calls_total": 10,
         "setu_calls": 0,
-        "grep_or_rg_calls": 3,
-        "file_read_calls": 7,
+        "grep_or_rg_calls": 2,
+        "file_read_calls": 8,
         "other_calls": 0,
         "unique_files_read": 5,
         "unique_files_list": [
@@ -271,8 +310,10 @@
           "src/store/turbo.rs",
           "src/workspace.rs"
         ],
-        "duration_seconds": 22.34,
-        "conversation_id": "bb3559f5-8476-49b0-8dc5-cceed9a69c9b",
+        "init_baseline_s": 9.6,
+        "raw_duration_s": 28.63,
+        "net_task_s": 19.03,
+        "conversation_id": "7d481e09-b590-494e-8f60-5dfa95fc1f7b",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -281,122 +322,7 @@
             "step": 1,
             "tool": "run_command",
             "category": "grep",
-            "target": "rg -n hash_content"
-          },
-          {
-            "step": 2,
-            "tool": "run_command",
-            "category": "grep",
-            "target": "git grep -n hash_content"
-          },
-          {
-            "step": 3,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/daemon/paths.rs"
-          },
-          {
-            "step": 4,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/lsp/pool.rs"
-          },
-          {
-            "step": 5,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/search/mod.rs"
-          },
-          {
-            "step": 6,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/store/turbo.rs"
-          },
-          {
-            "step": 7,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/workspace.rs"
-          },
-          {
-            "step": 8,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/daemon/paths.rs"
-          },
-          {
-            "step": 9,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/workspace.rs"
-          },
-          {
-            "step": 10,
-            "tool": "run_command",
-            "category": "grep",
-            "target": "git grep -n \"cfg(test)\" src/store/turbo.rs src/search/mod.rs"
-          }
-        ],
-        "response_preview": "Non-test callers of `hash_content`: - `resolve_repo_paths` \u2014 [src/daemon/paths.rs](file:///home/penguin/setu/src/daemon/paths.rs#L58) (line 58) - `prepare_document` \u2014 [src/lsp/pool.rs](file:///home/penguin/setu/src/lsp/pool.rs#L242) (line 242) - `path_bucket_key` \u2014 [src/store/turbo.rs](file:///home/penguin/setu/src/store/turbo.rs#L44) (line 44) - `token_key` \u2014 [src/store/turbo.rs](file:///home/...",
-        "error": ""
-      },
-      "arm_b": {
-        "arm": "B",
-        "task_id": "setu_blast_radius",
-        "repo_id": "setu",
-        "status": "SUCCESS",
-        "accuracy": "PASS",
-        "matched_checks": [
-          "src/workspace.rs",
-          "src/store/turbo.rs",
-          "src/daemon/paths.rs",
-          "src/lsp/pool.rs",
-          "sync",
-          "cold_sync",
-          "path_bucket_key",
-          "token_key",
-          "resolve_repo_paths",
-          "prepare_document",
-          "156",
-          "191",
-          "238",
-          "44",
-          "54",
-          "58",
-          "242"
-        ],
-        "missing_checks": [],
-        "input_tokens": 30168,
-        "output_tokens": 1436,
-        "thinking_tokens": 486,
-        "cache_read_tokens": 81446,
-        "total_tokens": 31604,
-        "num_turns": 1,
-        "tool_calls_total": 12,
-        "setu_calls": 0,
-        "grep_or_rg_calls": 2,
-        "file_read_calls": 10,
-        "other_calls": 0,
-        "unique_files_read": 5,
-        "unique_files_list": [
-          "src/daemon/paths.rs",
-          "src/lsp/pool.rs",
-          "src/search/mod.rs",
-          "src/store/turbo.rs",
-          "src/workspace.rs"
-        ],
-        "duration_seconds": 30.74,
-        "conversation_id": "70b5ee8e-811b-40ff-b673-c278aeabd034",
-        "builtin_tools_count": 60,
-        "setu_mcp_configured": true,
-        "setu_tool_seen_in_trace": false,
-        "trace": [
-          {
-            "step": 1,
-            "tool": "run_command",
-            "category": "grep",
-            "target": "rg -n \"hash_content\" src/"
+            "target": "rg -n \"hash_content\""
           },
           {
             "step": 2,
@@ -438,7 +364,127 @@
             "step": 8,
             "tool": "read_file",
             "category": "file_read",
+            "target": "src/workspace.rs"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
             "target": "src/store/turbo.rs"
+          },
+          {
+            "step": 10,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/store/turbo.rs"
+          }
+        ],
+        "response_preview": "Non-test callers of `hash_content`: - `resolve_repo_paths` — [paths.rs](file:///home/penguin/setu/src/daemon/paths.rs#L58) (line 58) - `prepare_document` — [pool.rs](file:///home/penguin/setu/src/lsp/pool.rs#L242) (line 242) - `path_bucket_key` — [turbo.rs](file:///home/penguin/setu/src/store/turbo.rs#L44) (line 44) - `token_key` — [turbo.rs](file:///home/penguin/setu/src/store/turbo.rs#L54) (l...",
+        "error": ""
+      },
+      "arm_b": {
+        "arm": "B",
+        "task_id": "setu_blast_radius",
+        "repo_id": "setu",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "src/workspace.rs",
+          "src/store/turbo.rs",
+          "src/daemon/paths.rs",
+          "src/lsp/pool.rs",
+          "sync",
+          "cold_sync",
+          "path_bucket_key",
+          "token_key",
+          "resolve_repo_paths",
+          "prepare_document",
+          "156",
+          "191",
+          "238",
+          "44",
+          "54",
+          "58",
+          "242"
+        ],
+        "missing_checks": [],
+        "input_tokens": 33886,
+        "output_tokens": 2056,
+        "thinking_tokens": 882,
+        "cache_read_tokens": 97738,
+        "total_tokens": 35942,
+        "num_turns": 1,
+        "tool_calls_total": 17,
+        "setu_calls": 3,
+        "grep_or_rg_calls": 2,
+        "file_read_calls": 12,
+        "other_calls": 0,
+        "unique_files_read": 8,
+        "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json",
+          "src/daemon/paths.rs",
+          "src/lsp/pool.rs",
+          "src/search/mod.rs",
+          "src/store/turbo.rs",
+          "src/workspace.rs"
+        ],
+        "init_baseline_s": 8.85,
+        "raw_duration_s": 41.11,
+        "net_task_s": 32.26,
+        "conversation_id": "102af8aa-4ca9-4eee-813d-b8a729e1f0a5",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": true,
+        "setu_tool_seen_in_trace": true,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
+          },
+          {
+            "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json"
+          },
+          {
+            "step": 4,
+            "tool": "setu:search_symbols",
+            "category": "setu",
+            "target": "hash_content"
+          },
+          {
+            "step": 5,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "hash_content"
+          },
+          {
+            "step": 6,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "symbol_id=602"
+          },
+          {
+            "step": 7,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "rg -n hash_content src/"
+          },
+          {
+            "step": 8,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n hash_content"
           },
           {
             "step": 9,
@@ -450,22 +496,52 @@
             "step": 10,
             "tool": "read_file",
             "category": "file_read",
-            "target": "src/workspace.rs"
+            "target": "src/lsp/pool.rs"
           },
           {
             "step": 11,
             "tool": "read_file",
             "category": "file_read",
-            "target": "src/store/turbo.rs"
+            "target": "src/search/mod.rs"
           },
           {
             "step": 12,
             "tool": "read_file",
             "category": "file_read",
+            "target": "src/store/turbo.rs"
+          },
+          {
+            "step": 13,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/store/turbo.rs"
+          },
+          {
+            "step": 14,
+            "tool": "read_file",
+            "category": "file_read",
             "target": "src/workspace.rs"
+          },
+          {
+            "step": 15,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/daemon/paths.rs"
+          },
+          {
+            "step": 16,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/workspace.rs"
+          },
+          {
+            "step": 17,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/store/turbo.rs"
           }
         ],
-        "response_preview": "Non-test callers of `hash_content`: - `resolve_repo_paths` \u2014 [src/daemon/paths.rs](file:///home/penguin/setu/src/daemon/paths.rs#L58) (line 58) - `prepare_document` \u2014 [src/lsp/pool.rs](file:///home/penguin/setu/src/lsp/pool.rs#L242) (line 242) - `path_bucket_key` \u2014 [src/store/turbo.rs](file:///home/penguin/setu/src/store/turbo.rs#L44) (line 44) - `token_key` \u2014 [src/store/turbo.rs](file:///home/...",
+        "response_preview": "Non-test callers of `hash_content`: - `resolve_repo_paths` — [src/daemon/paths.rs](file:///home/penguin/setu/src/daemon/paths.rs#L58) (line 58) - `prepare_document` — [src/lsp/pool.rs](file:///home/penguin/setu/src/lsp/pool.rs#L242) (line 242) - `path_bucket_key` — [src/store/turbo.rs](file:///home/penguin/setu/src/store/turbo.rs#L44) (line 44) - `token_key` — [src/store/turbo.rs](file:///home/...",
         "error": ""
       }
     }
