@@ -1,4 +1,4 @@
-//! Standalone CLI harness for Setu benchmarks (`setup`, `tier1`, `tier2`).
+//! Standalone CLI harness for Setu benchmarks (`setup`, `tier1`, `tier2`, `tier3`).
 //!
 //! Kept outside the root workspace so `cargo install setu` never builds or
 //! installs benchmark tooling. Zero third-party CLI frameworks are used.
@@ -6,6 +6,7 @@
 mod setup;
 mod tier1;
 mod tier2;
+mod tier3;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -335,7 +336,7 @@ pub(crate) fn load_manifest(root: &Path) -> Result<ReposManifest, String> {
 }
 
 fn print_usage() {
-    eprintln!("usage: setu-bench <setup|tier1|tier2> [options]");
+    eprintln!("usage: setu-bench <setup|tier1|tier2|tier3> [options]");
     eprintln!("  setup  [--repos all|<csv>] [--pin]");
     eprintln!(
         "  tier1  [--repos all|<csv>] [--binary ./target/release/setu] \
@@ -345,6 +346,11 @@ fn print_usage() {
         "  tier2  [--harness agy|opencode] [--tasks-file bench/tier2_tasks.json] \
          [--tasks all|<csv>] [--model <slug>] [--binary ./target/release/setu] \
          [--out-dir bench/results] [--out-prefix tier2] [--print-timeout 240]"
+    );
+    eprintln!(
+        "  tier3  [--harness agy|opencode] [--tasks-file bench/exp2_edit_tasks.json] \
+         [--tasks all|<csv>] [--model <slug>] [--binary ./target/release/setu] \
+         [--out-dir bench/results] [--out-prefix exp2_edit] [--print-timeout 360]"
     );
 }
 
@@ -359,6 +365,7 @@ fn main() -> ExitCode {
         "setup" => setup::run(&rest),
         "tier1" => tier1::run(&rest),
         "tier2" => tier2::run(&rest),
+        "tier3" => tier3::run(&rest),
         "-h" | "--help" | "help" => {
             print_usage();
             0

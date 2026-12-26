@@ -1,0 +1,36 @@
+{
+  "suite": "exp2_edit_ab",
+  "tasks": [
+    {
+      "id": "exp2_setu_extract_signature",
+      "repo": "setu",
+      "category": "multi_file_edit",
+      "prompt": "Refactor `extract_signature` in `src/extract/common.rs` to accept a 4th parameter `max_chars: usize` instead of hardcoding `MAX_SIGNATURE_CHARS` inside the truncation loop (keeping `pub(crate) const MAX_SIGNATURE_CHARS: usize = 200;` exported from `src/extract/common.rs` and used by all existing callers). Update the definition, all 5 production callers across `src/extract/`, and the unit tests in `src/extract/common.rs` (including a new assertion verifying custom `max_chars` truncation such as `max_chars = 16`). Run `cargo test` and verify everything passes.",
+      "verify_cmd": ["cargo", "test"],
+      "min_modified_files": 6,
+      "required_diff_substrings": ["max_chars: usize", "MAX_SIGNATURE_CHARS"]
+    },
+    {
+      "id": "exp2_ripgrep_refactor",
+      "repo": "ripgrep",
+      "category": "multi_file_edit",
+      "prompt": "Refactor `PrinterPath::new` in `crates/printer/src/util.rs` to accept `(path: &'a Path, separator: Option<u8>, escape: bool) -> PrinterPath<'a>` and apply `with_separator(separator)` and `with_escape(escape)` internally (in that order). Update the definition, all production callers across `crates/printer/src/`, and all tests that call `PrinterPath::new`. Run `cargo test -p grep-printer` and verify everything passes.",
+      "verify_cmd": ["cargo", "test", "-p", "grep-printer"],
+      "min_modified_files": 4,
+      "required_diff_substrings": ["separator: Option<u8>", "escape: bool"]
+    },
+    {
+      "id": "exp2_jq_locfile_init",
+      "repo": "jq",
+      "category": "multi_file_edit",
+      "prompt": "Refactor `locfile_init` (declared in `src/locfile.h`, defined in `src/locfile.c`) to change its `length` parameter type from `int` to `size_t` (ensure `<stddef.h>` is included in `src/locfile.h` if needed). Keep `struct locfile`'s internal `length` field compatible without changing observable behavior. Update the declaration in `src/locfile.h`, the definition in `src/locfile.c`, and all 4 production call sites across `src/builtin.c`, `src/execute.c`, and `src/linker.c`. Build and verify the test suite passes using `autoreconf -i && ./configure --disable-maintainer-mode --with-oniguruma=no && make -j4 check`.",
+      "verify_cmd": [
+        "sh",
+        "-c",
+        "if [ ! -f Makefile ]; then autoreconf -i && ./configure --disable-maintainer-mode --with-oniguruma=no; fi && make -j4 check"
+      ],
+      "min_modified_files": 5,
+      "required_diff_substrings": ["size_t", "locfile_init("]
+    }
+  ]
+}
