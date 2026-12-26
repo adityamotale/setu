@@ -1,0 +1,1969 @@
+{
+  "suite": "exp1_discovery_ab",
+  "harness": "agy",
+  "model": "cli-default",
+  "binary": "/home/penguin/setu/target/release/setu",
+  "print_timeout_seconds": 300,
+  "timestamp_utc": "2026-12-26T15:46:25Z",
+  "calibrations": {
+    "caddy": {
+      "arm_a_init_s": 9.46,
+      "arm_b_init_s": 9.61,
+      "arm_b_prewarm_s": 2.21
+    },
+    "excalidraw": {
+      "arm_a_init_s": 10.06,
+      "arm_b_init_s": 9.0,
+      "arm_b_prewarm_s": 10.23
+    },
+    "fastapi": {
+      "arm_a_init_s": 8.95,
+      "arm_b_init_s": 8.55,
+      "arm_b_prewarm_s": 10.37
+    },
+    "jq": {
+      "arm_a_init_s": 9.15,
+      "arm_b_init_s": 10.86,
+      "arm_b_prewarm_s": 0.35
+    },
+    "ripgrep": {
+      "arm_a_init_s": 9.2,
+      "arm_b_init_s": 9.15,
+      "arm_b_prewarm_s": 0.91
+    },
+    "setu": {
+      "arm_a_init_s": 10.56,
+      "arm_b_init_s": 10.41,
+      "arm_b_prewarm_s": 0.31
+    }
+  },
+  "results": [
+    {
+      "task_id": "exp1_discover_setu",
+      "category": "deep_discovery",
+      "repo_id": "setu",
+      "arm_a": {
+        "arm": "A",
+        "task_id": "exp1_discover_setu",
+        "repo_id": "setu",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 38087,
+        "output_tokens": 3309,
+        "thinking_tokens": 1621,
+        "cache_read_tokens": 137559,
+        "total_tokens": 41396,
+        "num_turns": 1,
+        "tool_calls_total": 13,
+        "setu_calls": 0,
+        "grep_or_rg_calls": 5,
+        "file_read_calls": 7,
+        "other_calls": 1,
+        "schema_reads": 0,
+        "unique_files_read": 6,
+        "unique_files_list": [
+          "src/extract/common.rs",
+          "src/extract/rust.rs",
+          "src/extract/go.rs",
+          "src/extract/c_cpp.rs",
+          "src/extract/python.rs",
+          "src/extract/js_ts.rs"
+        ],
+        "target_symbol": "extract_signature",
+        "verified_callers": 5,
+        "reported_callers": 5,
+        "distinct_prod_files": 5,
+        "init_baseline_s": 10.56,
+        "raw_duration_s": 50.88,
+        "net_task_s": 40.32,
+        "conversation_id": "bcac80ca-c5bb-48b7-a28a-c1b766b8891d",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": false,
+        "setu_tool_seen_in_trace": false,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "run_command",
+            "category": "other",
+            "target": "find src tests -type f 2>/dev/null | sort"
+          },
+          {
+            "step": 2,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "grep -rn 'pub(crate) fn ' src/io src/index src/graph src/search src/store src/lsp src/e..."
+          },
+          {
+            "step": 3,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "for sym in extract_signature detect_language read_source_file tokenize_identifier token..."
+          },
+          {
+            "step": 4,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "echo \"=== extract_signature ===\"; grep -rn '\\bextract_signature\\b' src/; echo \"=== read..."
+          },
+          {
+            "step": 5,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/common.rs"
+          },
+          {
+            "step": 6,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/rust.rs"
+          },
+          {
+            "step": 7,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/go.rs"
+          },
+          {
+            "step": 8,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/c_cpp.rs"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/python.rs"
+          },
+          {
+            "step": 10,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/js_ts.rs"
+          },
+          {
+            "step": 11,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/common.rs"
+          },
+          {
+            "step": 12,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "grep -rn 'extract_signature' src/ tests/"
+          },
+          {
+            "step": 13,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "grep -rn 'mod tests' src/extract/common.rs src/extract/rust.rs src/extract/go.rs src/ex..."
+          }
+        ],
+        "response_preview": "### Refactor Candidate: `extract_signature` - **Definition:** [`src/extract/common.rs:89`](file:///home/penguin/setu/src/extract/common.rs#L89) - **Proposed refactor:** Add a `max_chars: usize` parameter to `extract_signature(node: Node<'_>, source: &[u8], body_delimiters: &[u8], max_chars: usize) -> String` (and expose `MAX_SIGNATURE_CHARS` as `pub(crate)`), allowing callers to configure signa...",
+        "error": ""
+      },
+      "arm_b": {
+        "arm": "B",
+        "task_id": "exp1_discover_setu",
+        "repo_id": "setu",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 29892,
+        "output_tokens": 3672,
+        "thinking_tokens": 2080,
+        "cache_read_tokens": 96273,
+        "total_tokens": 33564,
+        "num_turns": 1,
+        "tool_calls_total": 15,
+        "setu_calls": 6,
+        "grep_or_rg_calls": 0,
+        "file_read_calls": 9,
+        "other_calls": 0,
+        "schema_reads": 3,
+        "unique_files_read": 9,
+        "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "src/extract/common.rs",
+          "src/extract/c_cpp.rs",
+          "src/extract/go.rs",
+          "src/extract/js_ts.rs",
+          "src/extract/python.rs",
+          "src/extract/rust.rs"
+        ],
+        "target_symbol": "extract_signature",
+        "verified_callers": 5,
+        "reported_callers": 5,
+        "distinct_prod_files": 5,
+        "init_baseline_s": 10.41,
+        "raw_duration_s": 39.66,
+        "net_task_s": 29.25,
+        "conversation_id": "8a993d4e-9365-468d-b5a9-7378e14a5c48",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": true,
+        "setu_tool_seen_in_trace": true,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json"
+          },
+          {
+            "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
+          },
+          {
+            "step": 4,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=2000"
+          },
+          {
+            "step": 5,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "push_anchor (src/extract/common.rs)"
+          },
+          {
+            "step": 6,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "extract_signature (src/extract/common.rs)"
+          },
+          {
+            "step": 7,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "path_is_test (src/extract/common.rs)"
+          },
+          {
+            "step": 8,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "clean_anchor_text (src/extract/common.rs)"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/common.rs"
+          },
+          {
+            "step": 10,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/c_cpp.rs"
+          },
+          {
+            "step": 11,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/go.rs"
+          },
+          {
+            "step": 12,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/js_ts.rs"
+          },
+          {
+            "step": 13,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/python.rs"
+          },
+          {
+            "step": 14,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/extract/rust.rs"
+          },
+          {
+            "step": 15,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "extract_signature"
+          }
+        ],
+        "response_preview": "`extract_signature` in [src/extract/common.rs](file:///home/penguin/setu/src/extract/common.rs#L89-L163) is a clean cross-file refactor candidate used by 5 distinct non-test production extractors (plus 2 unit tests in [src/extract/common.rs](file:///home/penguin/setu/src/extract/common.rs#L220-L271)). ### Production callers - [src/extract/c_cpp.rs](file:///home/penguin/setu/src/extract/c_cpp.rs...",
+        "error": ""
+      }
+    },
+    {
+      "task_id": "exp1_discover_ripgrep",
+      "category": "deep_discovery",
+      "repo_id": "ripgrep",
+      "arm_a": {
+        "arm": "A",
+        "task_id": "exp1_discover_ripgrep",
+        "repo_id": "ripgrep",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 37287,
+        "output_tokens": 3909,
+        "thinking_tokens": 2356,
+        "cache_read_tokens": 136993,
+        "total_tokens": 41196,
+        "num_turns": 1,
+        "tool_calls_total": 11,
+        "setu_calls": 0,
+        "grep_or_rg_calls": 6,
+        "file_read_calls": 4,
+        "other_calls": 1,
+        "schema_reads": 0,
+        "unique_files_read": 4,
+        "unique_files_list": [
+          "crates/printer/src/util.rs",
+          "crates/printer/src/json.rs",
+          "crates/printer/src/standard.rs",
+          "crates/printer/src/summary.rs"
+        ],
+        "target_symbol": "find_iter_at_in_context",
+        "verified_callers": 3,
+        "reported_callers": 3,
+        "distinct_prod_files": 3,
+        "init_baseline_s": 9.2,
+        "raw_duration_s": 53.22,
+        "net_task_s": 44.02,
+        "conversation_id": "b20f9b30-fa2e-4233-8505-79fef56e5f7f",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": false,
+        "setu_tool_seen_in_trace": false,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "run_command",
+            "category": "other",
+            "target": "ls crates/ && ls crates/core/ && ls crates/searcher/src/ && ls crates/printer/src/"
+          },
+          {
+            "step": 2,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "rg -n \"pub(\\(crate\\))? fn \" crates/core/ crates/printer/src/ crates/searcher/src/ | hea..."
+          },
+          {
+            "step": 3,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -E 'pub(\\(crate\\))? fn ' crates/core/search.rs crates/core/haystack.rs crat..."
+          },
+          {
+            "step": 4,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n 'from_sink_match' crates/ && echo '---' && git grep -n 'trim_line_terminato..."
+          },
+          {
+            "step": 5,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/util.rs"
+          },
+          {
+            "step": 6,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/json.rs"
+          },
+          {
+            "step": 7,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/standard.rs"
+          },
+          {
+            "step": 8,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/summary.rs"
+          },
+          {
+            "step": 9,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -E '^impl.*Sink' crates/printer/src/json.rs crates/printer/src/standard.rs ..."
+          },
+          {
+            "step": 10,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n 'find_iter_at_in_context'"
+          },
+          {
+            "step": 11,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n '#\\[test\\]' crates/printer/ && echo '---' && git grep -n 'name = ' crates/p..."
+          }
+        ],
+        "response_preview": "Candidate: `find_iter_at_in_context`, defined at [util.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/printer/src/util.rs#L510). ### Proposed Refactor Add a `max_look_ahead: usize` parameter (replacing the hardcoded `MAX_LOOK_AHEAD` constant inside the function) and change the return type from `io::Result<()>` to `io::Result<u64>` reporting the number of matches yielded to `matched`, ...",
+        "error": ""
+      },
+      "arm_b": {
+        "arm": "B",
+        "task_id": "exp1_discover_ripgrep",
+        "repo_id": "ripgrep",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 34947,
+        "output_tokens": 3334,
+        "thinking_tokens": 1502,
+        "cache_read_tokens": 115347,
+        "total_tokens": 38281,
+        "num_turns": 1,
+        "tool_calls_total": 17,
+        "setu_calls": 8,
+        "grep_or_rg_calls": 0,
+        "file_read_calls": 9,
+        "other_calls": 0,
+        "schema_reads": 3,
+        "unique_files_read": 8,
+        "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "crates/printer/src/util.rs",
+          "crates/printer/src/path.rs",
+          "crates/printer/src/standard.rs",
+          "crates/printer/src/summary.rs",
+          "crates/printer/Cargo.toml"
+        ],
+        "target_symbol": "PrinterPath::new",
+        "verified_callers": 3,
+        "reported_callers": 3,
+        "distinct_prod_files": 3,
+        "init_baseline_s": 9.15,
+        "raw_duration_s": 43.75,
+        "net_task_s": 34.6,
+        "conversation_id": "44ac400a-8175-49e5-b0b5-25105c81e15f",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": true,
+        "setu_tool_seen_in_trace": true,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json"
+          },
+          {
+            "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
+          },
+          {
+            "step": 4,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=2000"
+          },
+          {
+            "step": 5,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "PrinterPath (crates/printer/src/util.rs)"
+          },
+          {
+            "step": 6,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "Sunk (crates/printer/src/util.rs)"
+          },
+          {
+            "step": 7,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "Replacer (crates/printer/src/util.rs)"
+          },
+          {
+            "step": 8,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "new (crates/printer/src/util.rs)"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/util.rs"
+          },
+          {
+            "step": 10,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/util.rs"
+          },
+          {
+            "step": 11,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "PrinterPath"
+          },
+          {
+            "step": 12,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/path.rs"
+          },
+          {
+            "step": 13,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/standard.rs"
+          },
+          {
+            "step": 14,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/src/summary.rs"
+          },
+          {
+            "step": 15,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "crates/printer/Cargo.toml"
+          },
+          {
+            "step": 16,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "escape_path"
+          },
+          {
+            "step": 17,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "mod tests"
+          }
+        ],
+        "response_preview": "`PrinterPath::new` in [util.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/printer/src/util.rs#L298-L309) is a clean cross-file refactor candidate used in 3 distinct production files. ### Summary - **Symbol**: `PrinterPath::new` at [util.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/printer/src/util.rs#L298-L309) - **Why refactor**: Every production caller chains `.with_sep...",
+        "error": ""
+      }
+    },
+    {
+      "task_id": "exp1_discover_fastapi",
+      "category": "deep_discovery",
+      "repo_id": "fastapi",
+      "arm_a": {
+        "arm": "A",
+        "task_id": "exp1_discover_fastapi",
+        "repo_id": "fastapi",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 33372,
+        "output_tokens": 4924,
+        "thinking_tokens": 2175,
+        "cache_read_tokens": 118114,
+        "total_tokens": 38296,
+        "num_turns": 1,
+        "tool_calls_total": 14,
+        "setu_calls": 0,
+        "grep_or_rg_calls": 3,
+        "file_read_calls": 8,
+        "other_calls": 3,
+        "schema_reads": 0,
+        "unique_files_read": 7,
+        "unique_files_list": [
+          "fastapi/utils.py",
+          "fastapi/exception_handlers.py",
+          "fastapi/openapi/utils.py",
+          "fastapi/routing.py",
+          "tests/test_response_code_no_body.py",
+          "tests/test_response_set_response_code_empty.py",
+          "tests/test_starlette_exception.py"
+        ],
+        "target_symbol": "is_body_allowed_for_status_code",
+        "verified_callers": 5,
+        "reported_callers": 5,
+        "distinct_prod_files": 3,
+        "init_baseline_s": 8.95,
+        "raw_duration_s": 48.76,
+        "net_task_s": 39.81,
+        "conversation_id": "64ccf0e3-90d1-419b-b4dd-60cafd754a14",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": false,
+        "setu_tool_seen_in_trace": false,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "run_command",
+            "category": "other",
+            "target": "find fastapi -name '*.py' | sort"
+          },
+          {
+            "step": 2,
+            "tool": "run_command",
+            "category": "other",
+            "target": "python3 -c ' import ast, pathlib, collections files = sorted(pathlib.Path(\"fastapi\").rg..."
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/utils.py"
+          },
+          {
+            "step": 4,
+            "tool": "run_command",
+            "category": "other",
+            "target": "python3 -c ' import ast, pathlib targets = [\"is_body_allowed_for_status_code\", \"_get_oa..."
+          },
+          {
+            "step": 5,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n \"is_body_allowed_for_status_code\""
+          },
+          {
+            "step": 6,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/exception_handlers.py"
+          },
+          {
+            "step": 7,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/openapi/utils.py"
+          },
+          {
+            "step": 8,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/routing.py"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/routing.py"
+          },
+          {
+            "step": 10,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "ls tests/ | grep -iE 'status|http_exception|body|response' | sort"
+          },
+          {
+            "step": 11,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "tests/test_response_code_no_body.py"
+          },
+          {
+            "step": 12,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -l \"must not have a response body\" tests/ ; git grep -l \"HTTPException.*204\\|H..."
+          },
+          {
+            "step": 13,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "tests/test_response_set_response_code_empty.py"
+          },
+          {
+            "step": 14,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "tests/test_starlette_exception.py"
+          }
+        ],
+        "response_preview": "### Candidate: `is_body_allowed_for_status_code` `fastapi/utils.py:26` mixes runtime HTTP integer status checks with OpenAPI 3.1 patterned string status codes (`\"default\"`, `\"1XX\"`–`\"5XX\"`). It is imported and called in 3 non-test production files (5 call sites total), with no aliases or re-exports. **Proposed refactor:** Change `is_body_allowed_for_status_code(status_code: int | str | None) ->...",
+        "error": ""
+      },
+      "arm_b": {
+        "arm": "B",
+        "task_id": "exp1_discover_fastapi",
+        "repo_id": "fastapi",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 48157,
+        "output_tokens": 6240,
+        "thinking_tokens": 2837,
+        "cache_read_tokens": 238019,
+        "total_tokens": 54397,
+        "num_turns": 1,
+        "tool_calls_total": 32,
+        "setu_calls": 19,
+        "grep_or_rg_calls": 1,
+        "file_read_calls": 12,
+        "other_calls": 0,
+        "schema_reads": 3,
+        "unique_files_read": 10,
+        "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "fastapi/utils.py",
+          "fastapi/openapi/utils.py",
+          "fastapi/exception_handlers.py",
+          "fastapi/routing.py",
+          "tests/test_response_code_no_body.py",
+          "tests/test_starlette_exception.py",
+          "tests/test_response_set_response_code_empty.py"
+        ],
+        "target_symbol": "is_body_allowed_for_status_code",
+        "verified_callers": 5,
+        "reported_callers": 5,
+        "distinct_prod_files": 3,
+        "init_baseline_s": 8.55,
+        "raw_duration_s": 76.58,
+        "net_task_s": 68.03,
+        "conversation_id": "1d2b17f4-063a-4075-804b-5a81b438be6d",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": true,
+        "setu_tool_seen_in_trace": true,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json"
+          },
+          {
+            "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
+          },
+          {
+            "step": 4,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=2000"
+          },
+          {
+            "step": 5,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "create_model_field (fastapi/utils.py)"
+          },
+          {
+            "step": 6,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "get_value_or_default (fastapi/utils.py)"
+          },
+          {
+            "step": 7,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "get_authorization_scheme_param (fastapi/security/utils.py)"
+          },
+          {
+            "step": 8,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "get_dependant (fastapi/dependencies/utils.py)"
+          },
+          {
+            "step": 9,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "deep_dict_update (fastapi/utils.py)"
+          },
+          {
+            "step": 10,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "get_path_param_names (fastapi/utils.py)"
+          },
+          {
+            "step": 11,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "RequestValidationError (fastapi/exceptions.py)"
+          },
+          {
+            "step": 12,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "FastAPIError (fastapi/exceptions.py)"
+          },
+          {
+            "step": 13,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "HTTPException (fastapi/exceptions.py)"
+          },
+          {
+            "step": 14,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=1000"
+          },
+          {
+            "step": 15,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=1000"
+          },
+          {
+            "step": 16,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "lenient_issubclass (fastapi/_compat/shared.py)"
+          },
+          {
+            "step": 17,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "is_scalar_field (fastapi/_compat/v2.py)"
+          },
+          {
+            "step": 18,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "get_cached_model_fields (fastapi/_compat/v2.py)"
+          },
+          {
+            "step": 19,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "get_missing_field_error (fastapi/_compat/v2.py)"
+          },
+          {
+            "step": 20,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "is_body_allowed_for_status_code (fastapi/utils.py)"
+          },
+          {
+            "step": 21,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/utils.py"
+          },
+          {
+            "step": 22,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "is_body_allowed_for_status_code"
+          },
+          {
+            "step": 23,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/openapi/utils.py"
+          },
+          {
+            "step": 24,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/exception_handlers.py"
+          },
+          {
+            "step": 25,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/routing.py"
+          },
+          {
+            "step": 26,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/routing.py"
+          },
+          {
+            "step": 27,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "fastapi/routing.py"
+          },
+          {
+            "step": 28,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "include_code=false, include_tests=true"
+          },
+          {
+            "step": 29,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "ls tests/ | grep -iE 'status|body|response|exception|openapi'"
+          },
+          {
+            "step": 30,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "tests/test_response_code_no_body.py"
+          },
+          {
+            "step": 31,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "tests/test_starlette_exception.py"
+          },
+          {
+            "step": 32,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "tests/test_response_set_response_code_empty.py"
+          }
+        ],
+        "response_preview": "`is_body_allowed_for_status_code` in [fastapi/utils.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/utils.py#L26-L40) is a clean cross-file signature-change candidate: it has 5 production call sites across 3 non-test files (`fastapi/exception_handlers.py`, `fastapi/openapi/utils.py`, `fastapi/routing.py`). ### Proposed Refactor Require a keyword-only `allow_openapi_patterns: bool` par...",
+        "error": ""
+      }
+    },
+    {
+      "task_id": "exp1_discover_excalidraw",
+      "category": "deep_discovery",
+      "repo_id": "excalidraw",
+      "arm_a": {
+        "arm": "A",
+        "task_id": "exp1_discover_excalidraw",
+        "repo_id": "excalidraw",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 49488,
+        "output_tokens": 5385,
+        "thinking_tokens": 2667,
+        "cache_read_tokens": 215515,
+        "total_tokens": 54873,
+        "num_turns": 1,
+        "tool_calls_total": 23,
+        "setu_calls": 0,
+        "grep_or_rg_calls": 7,
+        "file_read_calls": 15,
+        "other_calls": 1,
+        "schema_reads": 0,
+        "unique_files_read": 9,
+        "unique_files_list": [
+          "packages/element/src/stickyNote.ts",
+          "packages/excalidraw/components/Stats/MultiDimension.tsx",
+          "packages/excalidraw/actions/actionBoundText.tsx",
+          "packages/element/src/resizeElements.ts",
+          "packages/element/src/textElement.ts",
+          "packages/element/src/binding.ts",
+          "packages/element/src/linearElementEditor.ts",
+          "packages/excalidraw/tests/element/linearElementEditor.test.tsx",
+          "package.json"
+        ],
+        "target_symbol": "handleBindTextResize",
+        "verified_callers": 5,
+        "reported_callers": 5,
+        "distinct_prod_files": 4,
+        "init_baseline_s": 10.06,
+        "raw_duration_s": 70.22,
+        "net_task_s": 60.16,
+        "conversation_id": "3d452de7-c7d6-4297-90cf-f428eb4273de",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": false,
+        "setu_tool_seen_in_trace": false,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "run_command",
+            "category": "other",
+            "target": "git ls-files packages/element/src packages/excalidraw/data packages/excalidraw/scene | ..."
+          },
+          {
+            "step": 2,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "grep -rn \"export const \\|export function \" packages/element/src/stickyNote.ts packages/..."
+          },
+          {
+            "step": 3,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "for sym in cropElement uncropElementSides getUncroppedImageElement alignElements distri..."
+          },
+          {
+            "step": 4,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "echo \"=== updateStickyNoteLayout ===\"; grep -rn \"\\bupdateStickyNoteLayout\\b\" packages/ ..."
+          },
+          {
+            "step": 5,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/stickyNote.ts"
+          },
+          {
+            "step": 6,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/components/Stats/MultiDimension.tsx"
+          },
+          {
+            "step": 7,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/actions/actionBoundText.tsx"
+          },
+          {
+            "step": 8,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/resizeElements.ts"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/resizeElements.ts"
+          },
+          {
+            "step": 10,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/textElement.ts"
+          },
+          {
+            "step": 11,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/textElement.ts"
+          },
+          {
+            "step": 12,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "for sym in handleBindTextResize redrawTextBoundingBox getStickyNoteLayout getStickyNote..."
+          },
+          {
+            "step": 13,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "grep -rn \"\\bhandleBindTextResize\\b\" packages/ excalidraw-app/ --include=\"*.ts\" --includ..."
+          },
+          {
+            "step": 14,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n '\\bhandleBindTextResize\\b'"
+          },
+          {
+            "step": 15,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/components/Stats/MultiDimension.tsx"
+          },
+          {
+            "step": 16,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/binding.ts"
+          },
+          {
+            "step": 17,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/linearElementEditor.ts"
+          },
+          {
+            "step": 18,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/resizeElements.ts"
+          },
+          {
+            "step": 19,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/resizeElements.ts"
+          },
+          {
+            "step": 20,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/tests/element/linearElementEditor.test.tsx"
+          },
+          {
+            "step": 21,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "package.json"
+          },
+          {
+            "step": 22,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "echo \"=== linearElementEditor.ts ===\"; grep -n \"^ [a-zA-Z]*(\\|^ static [a-zA-Z]*(\" pack..."
+          },
+          {
+            "step": 23,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/textElement.ts"
+          }
+        ],
+        "response_preview": "`handleBindTextResize` in [textElement.ts](file:///home/penguin/setu/bench_repos/excalidraw/packages/element/src/textElement.ts#L185) is a strong cross-file refactor candidate: it takes 7 positional parameters including 3 consecutive optional booleans (`shouldMaintainAspectRatio`, `shouldResizeFromCenter`, `flipByY`), forcing callers like `updateArrowLabel` and `LinearElementEditor.handlePointD...",
+        "error": ""
+      },
+      "arm_b": {
+        "arm": "B",
+        "task_id": "exp1_discover_excalidraw",
+        "repo_id": "excalidraw",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 48322,
+        "output_tokens": 5127,
+        "thinking_tokens": 2221,
+        "cache_read_tokens": 245490,
+        "total_tokens": 53449,
+        "num_turns": 1,
+        "tool_calls_total": 24,
+        "setu_calls": 8,
+        "grep_or_rg_calls": 3,
+        "file_read_calls": 13,
+        "other_calls": 0,
+        "schema_reads": 3,
+        "unique_files_read": 9,
+        "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "package.json",
+          "packages/element/src/bounds.ts",
+          "packages/element/src/bucketFill.ts",
+          "packages/element/src/frame.ts",
+          "packages/excalidraw/eraser/index.ts",
+          "packages/excalidraw/lasso/index.ts"
+        ],
+        "target_symbol": "getElementLineSegments",
+        "verified_callers": 6,
+        "reported_callers": 6,
+        "distinct_prod_files": 4,
+        "init_baseline_s": 9.0,
+        "raw_duration_s": 62.16,
+        "net_task_s": 53.16,
+        "conversation_id": "ad2438c2-68d2-4c63-be48-d26dad4322c4",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": true,
+        "setu_tool_seen_in_trace": true,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json"
+          },
+          {
+            "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
+          },
+          {
+            "step": 4,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=1500"
+          },
+          {
+            "step": 5,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "package.json"
+          },
+          {
+            "step": 6,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=1500"
+          },
+          {
+            "step": 7,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=1500"
+          },
+          {
+            "step": 8,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "getElementVisibleBounds (packages/element/src/bounds.ts)"
+          },
+          {
+            "step": 9,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "getResizedElementAbsoluteCoords (packages/element/src/bounds.ts)"
+          },
+          {
+            "step": 10,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "unbindBindingElement (packages/element/src/binding.ts)"
+          },
+          {
+            "step": 11,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "getElementLineSegments (packages/element/src/bounds.ts)"
+          },
+          {
+            "step": 12,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "include_tests=true, limit=50"
+          },
+          {
+            "step": 13,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "rg -n \"getResizedElementAbsoluteCoords\\b\" --glob '!node_modules' --glob '!dist' ; echo ..."
+          },
+          {
+            "step": 14,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -w \"getResizedElementAbsoluteCoords\" ; echo \"---\" ; git grep -n -w \"unbindB..."
+          },
+          {
+            "step": 15,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/bounds.ts"
+          },
+          {
+            "step": 16,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/bucketFill.ts"
+          },
+          {
+            "step": 17,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/bucketFill.ts"
+          },
+          {
+            "step": 18,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/frame.ts"
+          },
+          {
+            "step": 19,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/eraser/index.ts"
+          },
+          {
+            "step": 20,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/lasso/index.ts"
+          },
+          {
+            "step": 21,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/eraser/index.ts"
+          },
+          {
+            "step": 22,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/element/src/bounds.ts"
+          },
+          {
+            "step": 23,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "packages/excalidraw/eraser/index.ts"
+          },
+          {
+            "step": 24,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git ls-files '*test*' | grep -E 'bucketFill|frame|eraser|lasso|ellipseArc|selection\\.test'"
+          }
+        ],
+        "response_preview": "Selected **`getElementLineSegments`** in [bounds.ts](file:///home/penguin/setu/bench_repos/excalidraw/packages/element/src/bounds.ts#L330-L446) as the cross-file refactor candidate. ### Proposed Refactor - **Current:** `getElementLineSegments(element: ExcalidrawElement, elementsMap: ElementsMap): LineSegment<GlobalPoint>[]` (hardcodes `pointsOnBezierCurves(curve, 10)` at [bounds.ts](file:///hom...",
+        "error": ""
+      }
+    },
+    {
+      "task_id": "exp1_discover_caddy",
+      "category": "deep_discovery",
+      "repo_id": "caddy",
+      "arm_a": {
+        "arm": "A",
+        "task_id": "exp1_discover_caddy",
+        "repo_id": "caddy",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 31699,
+        "output_tokens": 4322,
+        "thinking_tokens": 2169,
+        "cache_read_tokens": 98941,
+        "total_tokens": 36021,
+        "num_turns": 1,
+        "tool_calls_total": 11,
+        "setu_calls": 0,
+        "grep_or_rg_calls": 5,
+        "file_read_calls": 6,
+        "other_calls": 0,
+        "schema_reads": 0,
+        "unique_files_read": 6,
+        "unique_files_list": [
+          "caddyconfig/httpcaddyfile/directives.go",
+          "caddyconfig/httpcaddyfile/builtins.go",
+          "caddyconfig/httpcaddyfile/httptype.go",
+          "modules/caddyhttp/intercept/intercept.go",
+          "modules/caddyhttp/reverseproxy/caddyfile.go",
+          "modules/caddyhttp/rewrite/caddyfile.go"
+        ],
+        "target_symbol": "ParseSegmentAsSubroute",
+        "verified_callers": 6,
+        "reported_callers": 6,
+        "distinct_prod_files": 5,
+        "init_baseline_s": 9.46,
+        "raw_duration_s": 49.69,
+        "net_task_s": 40.23,
+        "conversation_id": "2daba614-1e75-45de-9292-a89b0013c939",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": false,
+        "setu_tool_seen_in_trace": false,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n \"^func [A-Z][A-Za-z0-9_]*(\" modules/caddyhttp/ caddyconfig/httpcaddyfile/ m..."
+          },
+          {
+            "step": 2,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n \"\\bParseAddress\\b\\|\\bParseSegmentAsSubroute\\b\\|\\bNewShorthandReplacer\\b\""
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "caddyconfig/httpcaddyfile/directives.go"
+          },
+          {
+            "step": 4,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "caddyconfig/httpcaddyfile/builtins.go"
+          },
+          {
+            "step": 5,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "caddyconfig/httpcaddyfile/httptype.go"
+          },
+          {
+            "step": 6,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/intercept/intercept.go"
+          },
+          {
+            "step": 7,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/reverseproxy/caddyfile.go"
+          },
+          {
+            "step": 8,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/rewrite/caddyfile.go"
+          },
+          {
+            "step": 9,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n \"^func \" caddyconfig/httpcaddyfile/httptype.go | awk -F: '$1 < 527' | tail ..."
+          },
+          {
+            "step": 10,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -l \"handle_errors\\|handle_path\\|handle_response\\|named_route\\|ParseSegmentAsSu..."
+          },
+          {
+            "step": 11,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n \"^func \" caddyconfig/httpcaddyfile/httptype.go | awk -F: '$2 < 527' | tail ..."
+          }
+        ],
+        "response_preview": "`ParseSegmentAsSubroute` in [directives.go](file:///home/penguin/setu/bench_repos/caddy/caddyconfig/httpcaddyfile/directives.go#L362) delegates directly to `buildSubroute` (defined in [httptype.go](file:///home/penguin/setu/bench_repos/caddy/caddyconfig/httpcaddyfile/httptype.go#L1453)), which already returns `(*caddyhttp.Subroute, error)`. Because `ParseSegmentAsSubroute` widens that return ty...",
+        "error": ""
+      },
+      "arm_b": {
+        "arm": "B",
+        "task_id": "exp1_discover_caddy",
+        "repo_id": "caddy",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 43721,
+        "output_tokens": 4679,
+        "thinking_tokens": 2202,
+        "cache_read_tokens": 202559,
+        "total_tokens": 48400,
+        "num_turns": 1,
+        "tool_calls_total": 19,
+        "setu_calls": 7,
+        "grep_or_rg_calls": 2,
+        "file_read_calls": 9,
+        "other_calls": 1,
+        "schema_reads": 3,
+        "unique_files_read": 9,
+        "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "modules/caddyhttp/caddyhttp.go",
+          "modules/caddyhttp/fileserver/matcher.go",
+          "modules/caddyhttp/fileserver/staticfiles.go",
+          "modules/caddyhttp/reverseproxy/fastcgi/fastcgi.go",
+          "modules/caddyhttp/templates/templates.go",
+          "modules/caddyhttp/vars.go"
+        ],
+        "target_symbol": "ExpandRoot",
+        "verified_callers": 5,
+        "reported_callers": 5,
+        "distinct_prod_files": 5,
+        "init_baseline_s": 9.61,
+        "raw_duration_s": 51.91,
+        "net_task_s": 42.3,
+        "conversation_id": "1f5e0741-320b-4cb6-84d3-69a8b584e4c0",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": true,
+        "setu_tool_seen_in_trace": true,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json"
+          },
+          {
+            "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
+          },
+          {
+            "step": 4,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=1500"
+          },
+          {
+            "step": 5,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=1500"
+          },
+          {
+            "step": 6,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "SanitizedPathJoin (modules/caddyhttp/caddyhttp.go)"
+          },
+          {
+            "step": 7,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "ExpandRoot (modules/caddyhttp/caddyhttp.go)"
+          },
+          {
+            "step": 8,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "CleanPath (modules/caddyhttp/caddyhttp.go)"
+          },
+          {
+            "step": 9,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "StatusCodeMatches (modules/caddyhttp/caddyhttp.go)"
+          },
+          {
+            "step": 10,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "include_code=true, include_tests=false"
+          },
+          {
+            "step": 11,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "rg -n '\\b(SanitizedPathJoin|ExpandRoot|CleanPath|StatusCodeMatches)\\b'"
+          },
+          {
+            "step": 12,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -E '\\b(SanitizedPathJoin|ExpandRoot|CleanPath|StatusCodeMatches)\\b'"
+          },
+          {
+            "step": 13,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/caddyhttp.go"
+          },
+          {
+            "step": 14,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/fileserver/matcher.go"
+          },
+          {
+            "step": 15,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/fileserver/staticfiles.go"
+          },
+          {
+            "step": 16,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/reverseproxy/fastcgi/fastcgi.go"
+          },
+          {
+            "step": 17,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/templates/templates.go"
+          },
+          {
+            "step": 18,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "modules/caddyhttp/vars.go"
+          },
+          {
+            "step": 19,
+            "tool": "run_command",
+            "category": "other",
+            "target": "ls modules/caddyhttp/caddyhttp_test.go modules/caddyhttp/vars_test.go modules/caddyhttp..."
+          }
+        ],
+        "response_preview": "`ExpandRoot` in [modules/caddyhttp/caddyhttp.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/caddyhttp.go#L281-L293) accepts `r *http.Request` solely to extract `repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)`. Changing its signature to: ```go func ExpandRoot(repl *caddy.Replacer, root, empty string) (string, error) ``` removes the unnecessary `*http.Request...",
+        "error": ""
+      }
+    },
+    {
+      "task_id": "exp1_discover_jq",
+      "category": "deep_discovery",
+      "repo_id": "jq",
+      "arm_a": {
+        "arm": "A",
+        "task_id": "exp1_discover_jq",
+        "repo_id": "jq",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 32406,
+        "output_tokens": 4103,
+        "thinking_tokens": 2608,
+        "cache_read_tokens": 106226,
+        "total_tokens": 36509,
+        "num_turns": 1,
+        "tool_calls_total": 11,
+        "setu_calls": 0,
+        "grep_or_rg_calls": 2,
+        "file_read_calls": 8,
+        "other_calls": 1,
+        "schema_reads": 0,
+        "unique_files_read": 6,
+        "unique_files_list": [
+          "src/locfile.h",
+          "src/locfile.c",
+          "src/builtin.c",
+          "src/execute.c",
+          "src/linker.c",
+          "Makefile.am"
+        ],
+        "target_symbol": "locfile_init",
+        "verified_callers": 4,
+        "reported_callers": 4,
+        "distinct_prod_files": 3,
+        "init_baseline_s": 9.15,
+        "raw_duration_s": 42.29,
+        "net_task_s": 33.14,
+        "conversation_id": "982a87e9-a693-4fea-9442-ca933c725e24",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": false,
+        "setu_tool_seen_in_trace": false,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "run_command",
+            "category": "other",
+            "target": "ls src/ tests/"
+          },
+          {
+            "step": 2,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -E '\\b(locfile_locate|locfile_init|jv_load_file|jq_compile_args|jv_parse_si..."
+          },
+          {
+            "step": 3,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -E '\\b(locfile_init|jv_dump_string)\\b'"
+          },
+          {
+            "step": 4,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/locfile.h"
+          },
+          {
+            "step": 5,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/locfile.c"
+          },
+          {
+            "step": 6,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/builtin.c"
+          },
+          {
+            "step": 7,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/execute.c"
+          },
+          {
+            "step": 8,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/linker.c"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/linker.c"
+          },
+          {
+            "step": 10,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "Makefile.am"
+          },
+          {
+            "step": 11,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "Makefile.am"
+          }
+        ],
+        "response_preview": "`locfile_init` (declared at [locfile.h](file:///home/penguin/setu/bench_repos/jq/src/locfile.h#L23), defined at [locfile.c](file:///home/penguin/setu/bench_repos/jq/src/locfile.c#L12)) is an internal compiler/linker API with 4 production callers across 3 distinct non-test files. ### Proposed Refactor Change `locfile_init` from: ```c struct locfile* locfile_init(jq_state *jq, const char *fname, ...",
+        "error": ""
+      },
+      "arm_b": {
+        "arm": "B",
+        "task_id": "exp1_discover_jq",
+        "repo_id": "jq",
+        "status": "SUCCESS",
+        "accuracy": "PASS",
+        "matched_checks": [
+          "json_parse",
+          "definition",
+          "caller_accuracy>=80%",
+          "distinct_prod_files>=3",
+          "tests_and_command"
+        ],
+        "missing_checks": [],
+        "input_tokens": 41338,
+        "output_tokens": 4580,
+        "thinking_tokens": 2319,
+        "cache_read_tokens": 182851,
+        "total_tokens": 45918,
+        "num_turns": 1,
+        "tool_calls_total": 21,
+        "setu_calls": 6,
+        "grep_or_rg_calls": 3,
+        "file_read_calls": 10,
+        "other_calls": 2,
+        "schema_reads": 3,
+        "unique_files_read": 8,
+        "unique_files_list": [
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "src/locfile.c",
+          "src/builtin.c",
+          "src/execute.c",
+          "src/linker.c",
+          "src/locfile.h"
+        ],
+        "target_symbol": "locfile_init",
+        "verified_callers": 4,
+        "reported_callers": 4,
+        "distinct_prod_files": 3,
+        "init_baseline_s": 10.86,
+        "raw_duration_s": 50.58,
+        "net_task_s": 39.72,
+        "conversation_id": "a50d8b81-90f8-4c13-af7d-d4d25cf7bcd7",
+        "builtin_tools_count": 60,
+        "setu_mcp_configured": true,
+        "setu_tool_seen_in_trace": true,
+        "trace": [
+          {
+            "step": 1,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/get_repo_map.json"
+          },
+          {
+            "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
+          },
+          {
+            "step": 3,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
+          },
+          {
+            "step": 4,
+            "tool": "setu:get_repo_map",
+            "category": "setu",
+            "target": "include_tests=false, max_tokens=2000"
+          },
+          {
+            "step": 5,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "locfile_init (src/locfile.c)"
+          },
+          {
+            "step": 6,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "locfile_locate (src/locfile.c)"
+          },
+          {
+            "step": 7,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "jq_format_error"
+          },
+          {
+            "step": 8,
+            "tool": "setu:inspect_symbol",
+            "category": "setu",
+            "target": "jq_report_error"
+          },
+          {
+            "step": 9,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "include_code=true, include_tests=false"
+          },
+          {
+            "step": 10,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -w -E \"locfile_init|locfile_locate|jq_report_error|jq_compile_args|expand_p..."
+          },
+          {
+            "step": 11,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n -w locfile_init"
+          },
+          {
+            "step": 12,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/locfile.c"
+          },
+          {
+            "step": 13,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/builtin.c"
+          },
+          {
+            "step": 14,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/execute.c"
+          },
+          {
+            "step": 15,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/linker.c"
+          },
+          {
+            "step": 16,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/linker.c"
+          },
+          {
+            "step": 17,
+            "tool": "run_command",
+            "category": "other",
+            "target": "ls tests/"
+          },
+          {
+            "step": 18,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/linker.c"
+          },
+          {
+            "step": 19,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/locfile.h"
+          },
+          {
+            "step": 20,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "git grep -n \"TESTS\" Makefile.am"
+          },
+          {
+            "step": 21,
+            "tool": "run_command",
+            "category": "other",
+            "target": "ls -la Makefile jq 2>&1 || true"
+          }
+        ],
+        "response_preview": "The best non-trivial cross-file refactor candidate is `locfile_init`, an internal helper declared in [src/locfile.h](file:///home/penguin/setu/bench_repos/jq/src/locfile.h#L23) and defined in [src/locfile.c](file:///home/penguin/setu/bench_repos/jq/src/locfile.c#L12-L35) that is called from 3 distinct production files (4 call sites total). ### Candidate & Proposed Refactor - **Symbol:** `locfil...",
+        "error": ""
+      }
+    }
+  ]
+}

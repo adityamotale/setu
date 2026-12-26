@@ -1,0 +1,47 @@
+{
+  "suite": "exp1_discovery_ab",
+  "tasks": [
+    {
+      "id": "exp1_discover_setu",
+      "repo": "setu",
+      "category": "deep_discovery",
+      "mode": "discovery_contract",
+      "prompt": "Explore this repository and complete the following cross-file refactor discovery task. Do NOT modify any files.\n\n1. Identify **one real, non-trivial cross-file refactor or signature-change candidate**: a function, method, or struct/type used in **at least 3 distinct non-test production files**, and NOT a trivial logger/util with more than 40 callers.\n2. Propose a concrete signature, parameter, or return-type refactor that requires updating both the definition and every caller.\n3. Find and verify **every production caller** in the repository with its exact relative `file`, 1-based `line`, and `enclosing` function or type name — verified directly from source, never guessed.\n4. Identify the exact existing **test file(s)** covering that code path and the exact **test command** to verify the refactor.\n5. End your response with a single fenced `json` block matching this exact schema (use `\"setu\"` for `repo`):\n```json\n{\n  \"repo\": \"setu\",\n  \"target_symbol\": \"<symbol_name>\",\n  \"definition\": { \"file\": \"<rel_path>\", \"line\": 123 },\n  \"proposed_refactor\": \"<1-2 sentence concrete signature/API change>\",\n  \"production_callers\": [\n    { \"file\": \"<rel_path>\", \"line\": 45, \"enclosing\": \"<fn_or_type>\" }\n  ],\n  \"test_files\": [\"<rel_path>\"],\n  \"test_command\": \"<exact command>\"\n}\n```"
+    },
+    {
+      "id": "exp1_discover_ripgrep",
+      "repo": "ripgrep",
+      "category": "deep_discovery",
+      "mode": "discovery_contract",
+      "prompt": "Explore this repository and complete the following cross-file refactor discovery task. Do NOT modify any files.\n\n1. Identify **one real, non-trivial cross-file refactor or signature-change candidate**: a function, method, or struct/type used in **at least 3 distinct non-test production files**, and NOT a trivial logger/util with more than 40 callers.\n2. Propose a concrete signature, parameter, or return-type refactor that requires updating both the definition and every caller.\n3. Find and verify **every production caller** in the repository with its exact relative `file`, 1-based `line`, and `enclosing` function or type name — verified directly from source, never guessed.\n4. Identify the exact existing **test file(s)** covering that code path and the exact **test command** to verify the refactor.\n5. End your response with a single fenced `json` block matching this exact schema (use `\"ripgrep\"` for `repo`):\n```json\n{\n  \"repo\": \"ripgrep\",\n  \"target_symbol\": \"<symbol_name>\",\n  \"definition\": { \"file\": \"<rel_path>\", \"line\": 123 },\n  \"proposed_refactor\": \"<1-2 sentence concrete signature/API change>\",\n  \"production_callers\": [\n    { \"file\": \"<rel_path>\", \"line\": 45, \"enclosing\": \"<fn_or_type>\" }\n  ],\n  \"test_files\": [\"<rel_path>\"],\n  \"test_command\": \"<exact command>\"\n}\n```"
+    },
+    {
+      "id": "exp1_discover_fastapi",
+      "repo": "fastapi",
+      "category": "deep_discovery",
+      "mode": "discovery_contract",
+      "prompt": "Explore this repository and complete the following cross-file refactor discovery task. Do NOT modify any files.\n\n1. Identify **one real, non-trivial cross-file refactor or signature-change candidate**: a function, method, or struct/type used in **at least 3 distinct non-test production files**, and NOT a trivial logger/util with more than 40 callers.\n2. Propose a concrete signature, parameter, or return-type refactor that requires updating both the definition and every caller.\n3. Find and verify **every production caller** in the repository with its exact relative `file`, 1-based `line`, and `enclosing` function or type name — verified directly from source, never guessed.\n4. Identify the exact existing **test file(s)** covering that code path and the exact **test command** to verify the refactor.\n5. End your response with a single fenced `json` block matching this exact schema (use `\"fastapi\"` for `repo`):\n```json\n{\n  \"repo\": \"fastapi\",\n  \"target_symbol\": \"<symbol_name>\",\n  \"definition\": { \"file\": \"<rel_path>\", \"line\": 123 },\n  \"proposed_refactor\": \"<1-2 sentence concrete signature/API change>\",\n  \"production_callers\": [\n    { \"file\": \"<rel_path>\", \"line\": 45, \"enclosing\": \"<fn_or_type>\" }\n  ],\n  \"test_files\": [\"<rel_path>\"],\n  \"test_command\": \"<exact command>\"\n}\n```"
+    },
+    {
+      "id": "exp1_discover_excalidraw",
+      "repo": "excalidraw",
+      "category": "deep_discovery",
+      "mode": "discovery_contract",
+      "prompt": "Explore this repository and complete the following cross-file refactor discovery task. Do NOT modify any files.\n\n1. Identify **one real, non-trivial cross-file refactor or signature-change candidate**: a function, method, or struct/type used in **at least 3 distinct non-test production files**, and NOT a trivial logger/util with more than 40 callers.\n2. Propose a concrete signature, parameter, or return-type refactor that requires updating both the definition and every caller.\n3. Find and verify **every production caller** in the repository with its exact relative `file`, 1-based `line`, and `enclosing` function or type name — verified directly from source, never guessed.\n4. Identify the exact existing **test file(s)** covering that code path and the exact **test command** to verify the refactor.\n5. End your response with a single fenced `json` block matching this exact schema (use `\"excalidraw\"` for `repo`):\n```json\n{\n  \"repo\": \"excalidraw\",\n  \"target_symbol\": \"<symbol_name>\",\n  \"definition\": { \"file\": \"<rel_path>\", \"line\": 123 },\n  \"proposed_refactor\": \"<1-2 sentence concrete signature/API change>\",\n  \"production_callers\": [\n    { \"file\": \"<rel_path>\", \"line\": 45, \"enclosing\": \"<fn_or_type>\" }\n  ],\n  \"test_files\": [\"<rel_path>\"],\n  \"test_command\": \"<exact command>\"\n}\n```"
+    },
+    {
+      "id": "exp1_discover_caddy",
+      "repo": "caddy",
+      "category": "deep_discovery",
+      "mode": "discovery_contract",
+      "prompt": "Explore this repository and complete the following cross-file refactor discovery task. Do NOT modify any files.\n\n1. Identify **one real, non-trivial cross-file refactor or signature-change candidate**: a function, method, or struct/type used in **at least 3 distinct non-test production files**, and NOT a trivial logger/util with more than 40 callers.\n2. Propose a concrete signature, parameter, or return-type refactor that requires updating both the definition and every caller.\n3. Find and verify **every production caller** in the repository with its exact relative `file`, 1-based `line`, and `enclosing` function or type name — verified directly from source, never guessed.\n4. Identify the exact existing **test file(s)** covering that code path and the exact **test command** to verify the refactor.\n5. End your response with a single fenced `json` block matching this exact schema (use `\"caddy\"` for `repo`):\n```json\n{\n  \"repo\": \"caddy\",\n  \"target_symbol\": \"<symbol_name>\",\n  \"definition\": { \"file\": \"<rel_path>\", \"line\": 123 },\n  \"proposed_refactor\": \"<1-2 sentence concrete signature/API change>\",\n  \"production_callers\": [\n    { \"file\": \"<rel_path>\", \"line\": 45, \"enclosing\": \"<fn_or_type>\" }\n  ],\n  \"test_files\": [\"<rel_path>\"],\n  \"test_command\": \"<exact command>\"\n}\n```"
+    },
+    {
+      "id": "exp1_discover_jq",
+      "repo": "jq",
+      "category": "deep_discovery",
+      "mode": "discovery_contract",
+      "prompt": "Explore this repository and complete the following cross-file refactor discovery task. Do NOT modify any files.\n\n1. Identify **one real, non-trivial cross-file refactor or signature-change candidate**: a function, method, or struct/type used in **at least 3 distinct non-test production files**, and NOT a trivial logger/util with more than 40 callers.\n2. Propose a concrete signature, parameter, or return-type refactor that requires updating both the definition and every caller.\n3. Find and verify **every production caller** in the repository with its exact relative `file`, 1-based `line`, and `enclosing` function or type name — verified directly from source, never guessed.\n4. Identify the exact existing **test file(s)** covering that code path and the exact **test command** to verify the refactor.\n5. End your response with a single fenced `json` block matching this exact schema (use `\"jq\"` for `repo`):\n```json\n{\n  \"repo\": \"jq\",\n  \"target_symbol\": \"<symbol_name>\",\n  \"definition\": { \"file\": \"<rel_path>\", \"line\": 123 },\n  \"proposed_refactor\": \"<1-2 sentence concrete signature/API change>\",\n  \"production_callers\": [\n    { \"file\": \"<rel_path>\", \"line\": 45, \"enclosing\": \"<fn_or_type>\" }\n  ],\n  \"test_files\": [\"<rel_path>\"],\n  \"test_command\": \"<exact command>\"\n}\n```"
+    }
+  ]
+}

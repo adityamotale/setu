@@ -58,6 +58,7 @@ const QUERY_ARG_KEYS: &[&str] = &[
 
 struct Tier2Args {
     harness: String,
+    tasks_file: String,
     tasks: String,
     model: Option<String>,
     binary: String,
@@ -82,12 +83,48 @@ fn default_suite_name() -> String {
 struct TaskSpec {
     id: String,
     category: String,
+    #[serde(alias = "repo")]
     repo_id: String,
+    #[serde(default)]
+    mode: Option<String>,
     prompt: String,
     #[serde(default)]
     expected_files: Vec<String>,
     #[serde(default)]
     expected_substrings: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscoveryDef {
+    file: String,
+    line: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscoveryCaller {
+    file: String,
+    line: u64,
+    #[serde(default)]
+    #[allow(dead_code)]
+    enclosing: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscoveryContract {
+    #[serde(default)]
+    #[allow(dead_code)]
+    repo: String,
+    target_symbol: String,
+    definition: DiscoveryDef,
+    #[serde(default)]
+    #[allow(dead_code)]
+    proposed_refactor: String,
+    #[serde(default)]
+    production_callers: Vec<DiscoveryCaller>,
+    #[serde(default)]
+    test_files: Vec<String>,
+    #[serde(default)]
+    test_command: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -118,8 +155,19 @@ struct ArmResult {
     grep_or_rg_calls: usize,
     file_read_calls: usize,
     other_calls: usize,
+    schema_reads: usize,
     unique_files_read: usize,
     unique_files_list: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_symbol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_callers: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reported_callers: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    distinct_prod_files: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contract_notes: Vec<String>,
     init_baseline_s: f64,
     raw_duration_s: f64,
     net_task_s: f64,
@@ -344,11 +392,12 @@ impl ArmEnvGuard {
 fn parse_args(args: &[String]) -> Result<Tier2Args, String> {
     let mut out = Tier2Args {
         harness: "agy".to_string(),
+        tasks_file: "bench/tier2_tasks.json".to_string(),
         tasks: "all".to_string(),
         model: None,
         binary: "./target/release/setu".to_string(),
         out_dir: "bench/results".to_string(),
-        out_prefix: "tier2_latest".to_string(),
+        out_prefix: "tier2".to_string(),
         print_timeout: 240,
         multi_turn: false,
     };
@@ -358,6 +407,13 @@ fn parse_args(args: &[String]) -> Result<Tier2Args, String> {
             "--harness" => {
                 i += 1;
                 out.harness = args.get(i).cloned().ok_or("missing value for --harness")?;
+            }
+            "--tasks-file" => {
+                i += 1;
+                out.tasks_file = args
+                    .get(i)
+                    .cloned()
+                    .ok_or("missing value for --tasks-file")?;
             }
             "--tasks" => {
                 i += 1;
@@ -393,12 +449,11 @@ fn parse_args(args: &[String]) -> Result<Tier2Args, String> {
                 out.multi_turn = true;
             }
             "-h" | "--help" => {
-                return Err(
-                    "usage: setu-bench tier2 [--harness agy|opencode] [--tasks all|<csv>] \
+                return Err("usage: setu-bench tier2 [--harness agy|opencode] \
+                     [--tasks-file bench/tier2_tasks.json] [--tasks all|<csv>] \
                      [--model <slug>] [--binary <path>] [--out-dir <dir>] \
                      [--out-prefix <name>] [--print-timeout <secs>] [--multi-turn]"
-                        .to_string(),
-                );
+                    .to_string());
             }
             other => return Err(format!("unknown argument for tier2: {other}")),
         }
@@ -648,6 +703,282 @@ fn score_accuracy(response_text: &str, task: &TaskSpec) -> (String, Vec<String>,
     }
     let acc = if missing.is_empty() { "PASS" } else { "FAIL" }.to_string();
     (acc, matched, missing)
+}
+
+fn extract_last_json_block(text: &str) -> Option<&str> {
+    let mut last_block = None;
+    let mut rest = text;
+    while let Some(pos) = rest.find("```json") {
+        let after_marker = &rest[pos + "```json".len()..];
+        let body_start = match after_marker.find('\n') {
+            Some(nl) => nl + 1,
+            None => break,
+        };
+        let body = &after_marker[body_start..];
+        if let Some(end) = body.find("```") {
+            last_block = Some(body[..end].trim());
+            rest = &body[end + 3..];
+        } else {
+            break;
+        }
+    }
+    last_block
+}
+
+fn unqualified_symbol(symbol: &str) -> String {
+    let trimmed = symbol.trim().trim_end_matches("()");
+    let after_colon = trimmed.rsplit("::").next().unwrap_or(trimmed);
+    let after_dot = after_colon.rsplit('.').next().unwrap_or(after_colon);
+    after_dot.trim().to_string()
+}
+
+fn is_test_path(rel_path: &str) -> bool {
+    let normalized = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let parts: Vec<&str> = normalized.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| matches!(*p, "tests" | "test" | "__tests__"))
+    {
+        return true;
+    }
+    let Some(file_name) = parts.last() else {
+        return false;
+    };
+    if file_name.starts_with("test_")
+        || file_name.contains(".test.")
+        || file_name.contains(".spec.")
+    {
+        return true;
+    }
+    let stem = file_name
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(file_name);
+    stem.ends_with("_test")
+}
+
+fn line_window_contains(
+    file_path: &Path,
+    line_1based: u64,
+    needles: &[&str],
+) -> Result<bool, String> {
+    if line_1based == 0 {
+        return Ok(false);
+    }
+    let content = std::fs::read_to_string(file_path)
+        .map_err(|e| format!("failed to read {}: {e}", file_path.display()))?;
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.is_empty() {
+        return Ok(false);
+    }
+    let center = (line_1based - 1) as usize;
+    let start = center.saturating_sub(3);
+    let end = (center + 4).min(lines.len());
+    if start >= lines.len() {
+        return Ok(false);
+    }
+    Ok(lines[start..end]
+        .iter()
+        .any(|l| needles.iter().any(|n| !n.is_empty() && l.contains(n))))
+}
+
+fn safe_repo_join(repo_root: &Path, rel: &str) -> Option<PathBuf> {
+    let p = Path::new(rel.trim());
+    if p.is_absolute()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    Some(repo_root.join(p))
+}
+
+struct DiscoveryVerification {
+    accuracy: String,
+    matched: Vec<String>,
+    missing: Vec<String>,
+    target_symbol: Option<String>,
+    verified_callers: usize,
+    reported_callers: usize,
+    distinct_prod_files: usize,
+    notes: Vec<String>,
+}
+
+fn verify_discovery_contract(response_text: &str, repo_root: &Path) -> DiscoveryVerification {
+    let mut matched = Vec::new();
+    let mut missing = Vec::new();
+    let mut notes = Vec::new();
+
+    let Some(json_str) = extract_last_json_block(response_text) else {
+        missing.push("json_block".to_string());
+        notes.push("no fenced ```json block found in response".to_string());
+        return DiscoveryVerification {
+            accuracy: "FAIL".to_string(),
+            matched,
+            missing,
+            target_symbol: None,
+            verified_callers: 0,
+            reported_callers: 0,
+            distinct_prod_files: 0,
+            notes,
+        };
+    };
+
+    let contract: DiscoveryContract = match serde_json::from_str(json_str) {
+        Ok(c) => {
+            matched.push("json_parse".to_string());
+            c
+        }
+        Err(e) => {
+            missing.push("json_parse".to_string());
+            notes.push(format!("invalid JSON contract: {e}"));
+            return DiscoveryVerification {
+                accuracy: "FAIL".to_string(),
+                matched,
+                missing,
+                target_symbol: None,
+                verified_callers: 0,
+                reported_callers: 0,
+                distinct_prod_files: 0,
+                notes,
+            };
+        }
+    };
+
+    let full_sym = contract.target_symbol.trim().to_string();
+    let tail_sym = unqualified_symbol(&full_sym);
+    let needles: Vec<&str> = if full_sym != tail_sym && !full_sym.is_empty() {
+        vec![full_sym.as_str(), tail_sym.as_str()]
+    } else {
+        vec![tail_sym.as_str()]
+    };
+
+    let def_ok = if tail_sym.is_empty() {
+        notes.push("empty target_symbol".to_string());
+        false
+    } else if let Some(def_path) = safe_repo_join(repo_root, &contract.definition.file) {
+        if !def_path.is_file() {
+            notes.push(format!(
+                "definition file missing: {}",
+                contract.definition.file
+            ));
+            false
+        } else {
+            match line_window_contains(&def_path, contract.definition.line, &needles) {
+                Ok(true) => true,
+                Ok(false) => {
+                    notes.push(format!(
+                        "symbol '{tail_sym}' not within ±3 lines of {}:{}",
+                        contract.definition.file, contract.definition.line
+                    ));
+                    false
+                }
+                Err(e) => {
+                    notes.push(e);
+                    false
+                }
+            }
+        }
+    } else {
+        notes.push(format!(
+            "invalid definition path: {}",
+            contract.definition.file
+        ));
+        false
+    };
+    if def_ok {
+        matched.push("definition".to_string());
+    } else {
+        missing.push("definition".to_string());
+    }
+
+    let reported_callers = contract.production_callers.len();
+    let mut verified_callers = 0usize;
+    let mut distinct_prod: HashSet<String> = HashSet::new();
+    let mut caller_misses = 0usize;
+
+    for caller in &contract.production_callers {
+        let Some(cpath) = safe_repo_join(repo_root, &caller.file) else {
+            caller_misses += 1;
+            continue;
+        };
+        if !cpath.is_file() {
+            caller_misses += 1;
+            continue;
+        }
+        if matches!(
+            line_window_contains(&cpath, caller.line, &needles),
+            Ok(true)
+        ) {
+            verified_callers += 1;
+            if !is_test_path(&caller.file) {
+                distinct_prod.insert(caller.file.replace('\\', "/"));
+            }
+        } else {
+            caller_misses += 1;
+        }
+    }
+    let distinct_prod_files = distinct_prod.len();
+    if caller_misses > 0 {
+        notes.push(format!(
+            "{caller_misses}/{reported_callers} callers failed on-disk ±3 line check"
+        ));
+    }
+
+    let callers_rate_ok = reported_callers > 0 && verified_callers * 5 >= reported_callers * 4;
+    if callers_rate_ok {
+        matched.push("caller_accuracy>=80%".to_string());
+    } else {
+        missing.push("caller_accuracy>=80%".to_string());
+        notes.push(format!(
+            "verified caller rate {verified_callers}/{reported_callers} < 80%"
+        ));
+    }
+
+    if distinct_prod_files >= 3 {
+        matched.push("distinct_prod_files>=3".to_string());
+    } else {
+        missing.push("distinct_prod_files>=3".to_string());
+        notes.push(format!("distinct_prod_files={distinct_prod_files} < 3"));
+    }
+
+    let valid_test_files = contract
+        .test_files
+        .iter()
+        .filter(|tf| safe_repo_join(repo_root, tf).is_some_and(|p| p.is_file()))
+        .count();
+    let test_cmd_ok = !contract.test_command.trim().is_empty();
+    let tests_ok = valid_test_files >= 1 && test_cmd_ok;
+    if tests_ok {
+        matched.push("tests_and_command".to_string());
+    } else {
+        missing.push("tests_and_command".to_string());
+        notes.push(format!(
+            "valid_test_files={valid_test_files}, test_command_nonempty={test_cmd_ok}"
+        ));
+    }
+
+    let acc = if def_ok && distinct_prod_files >= 3 && callers_rate_ok && tests_ok {
+        "PASS"
+    } else {
+        "FAIL"
+    }
+    .to_string();
+
+    DiscoveryVerification {
+        accuracy: acc,
+        matched,
+        missing,
+        target_symbol: if full_sym.is_empty() {
+            None
+        } else {
+            Some(full_sym)
+        },
+        verified_callers,
+        reported_callers,
+        distinct_prod_files,
+        notes,
+    }
 }
 
 fn extract_tool_from_step(step: &Map<String, Value>) -> Option<(String, Map<String, Value>)> {
@@ -1142,8 +1473,14 @@ fn run_arm(
         grep_or_rg_calls: 0,
         file_read_calls: 0,
         other_calls: 0,
+        schema_reads: 0,
         unique_files_read: 0,
         unique_files_list: Vec::new(),
+        target_symbol: None,
+        verified_callers: None,
+        reported_callers: None,
+        distinct_prod_files: None,
+        contract_notes: Vec::new(),
         init_baseline_s: round2(init_baseline_s),
         raw_duration_s: 0.0,
         net_task_s: 0.0,
@@ -1200,11 +1537,24 @@ fn run_arm(
         res.error = compact_str(msg, 300);
     }
 
+    res.schema_reads = count_schema_reads(&res.trace);
     res.response_preview = compact_str(&response_text, 400);
-    let (acc, matched, missing) = score_accuracy(&response_text, task);
-    res.accuracy = acc;
-    res.matched_checks = matched;
-    res.missing_checks = missing;
+    if task.mode.as_deref() == Some("discovery_contract") {
+        let v = verify_discovery_contract(&response_text, repo_path);
+        res.accuracy = v.accuracy;
+        res.matched_checks = v.matched;
+        res.missing_checks = v.missing;
+        res.target_symbol = v.target_symbol;
+        res.verified_callers = Some(v.verified_callers);
+        res.reported_callers = Some(v.reported_callers);
+        res.distinct_prod_files = Some(v.distinct_prod_files);
+        res.contract_notes = v.notes;
+    } else {
+        let (acc, matched, missing) = score_accuracy(&response_text, task);
+        res.accuracy = acc;
+        res.matched_checks = matched;
+        res.missing_checks = missing;
+    }
     res
 }
 
@@ -1373,6 +1723,39 @@ fn render_markdown(report: &Tier2Report) -> String {
         fmt_delta(tot_a_tok, tot_b_tok)
     ));
 
+    let has_discovery = report
+        .results
+        .iter()
+        .any(|tr| tr.arm_a.verified_callers.is_some() || tr.arm_b.verified_callers.is_some());
+    if has_discovery {
+        lines.extend([
+            String::new(),
+            "## Discovery Contract Summary".to_string(),
+            String::new(),
+            "| Task | Repo | Arm | Contract | Target Symbol | Verified/Reported Callers | \
+             Distinct Prod Files | Schema Reads | Notes |"
+                .to_string(),
+            "| --- | --- | --- | :---: | --- | ---: | ---: | ---: | --- |".to_string(),
+        ]);
+        for tr in &report.results {
+            for (label, arm) in [("A (Base)", &tr.arm_a), ("B (+Setu)", &tr.arm_b)] {
+                let sym = arm.target_symbol.as_deref().unwrap_or("-");
+                let vc = arm.verified_callers.unwrap_or(0);
+                let rc = arm.reported_callers.unwrap_or(0);
+                let dpf = arm.distinct_prod_files.unwrap_or(0);
+                let notes = if arm.contract_notes.is_empty() {
+                    "ok".to_string()
+                } else {
+                    arm.contract_notes.join("; ").replace('|', "\\|")
+                };
+                lines.push(format!(
+                    "| `{}` | `{}` | {label} | {} | `{sym}` | {vc}/{rc} | {dpf} | {} | {notes} |",
+                    tr.task_id, tr.repo_id, arm.accuracy, arm.schema_reads
+                ));
+            }
+        }
+    }
+
     lines.extend([
         String::new(),
         "## Side-by-Side Tool Traces".to_string(),
@@ -1446,7 +1829,7 @@ pub(crate) fn run(raw_args: &[String]) -> u8 {
         return run_multi_turn(&args, &root, &binary_path, &repo_map);
     }
 
-    let tasks_path = root.join("bench/tier2_tasks.json");
+    let tasks_path = resolve_path(&root, &args.tasks_file);
     let tasks_text = match std::fs::read_to_string(&tasks_path) {
         Ok(t) => t,
         Err(e) => {
@@ -1666,8 +2049,13 @@ pub(crate) fn run(raw_args: &[String]) -> u8 {
         results,
     };
 
-    let json_path = out_dir.join(format!("{}.json", args.out_prefix));
-    let md_path = out_dir.join(format!("{}.md", args.out_prefix));
+    let file_prefix = if args.out_prefix.ends_with("_latest") {
+        args.out_prefix.clone()
+    } else {
+        format!("{}_latest", args.out_prefix)
+    };
+    let json_path = out_dir.join(format!("{file_prefix}.json"));
+    let md_path = out_dir.join(format!("{file_prefix}.md"));
     let json_text = match serde_json::to_string_pretty(&report) {
         Ok(mut t) => {
             t.push('\n');
@@ -1794,8 +2182,14 @@ fn run_multi_turn_arm(
             grep_or_rg_calls: 0,
             file_read_calls: 0,
             other_calls: 0,
+            schema_reads: 0,
             unique_files_read: 0,
             unique_files_list: Vec::new(),
+            target_symbol: None,
+            verified_callers: None,
+            reported_callers: None,
+            distinct_prod_files: None,
+            contract_notes: Vec::new(),
             init_baseline_s: 0.0,
             raw_duration_s: 0.0,
             net_task_s: 0.0,
@@ -1940,7 +2334,7 @@ fn run_multi_turn(
 
     let out_dir = resolve_path(root, &args.out_dir);
     let _ = std::fs::create_dir_all(&out_dir);
-    let prefix = if args.out_prefix == "tier2_latest" {
+    let prefix = if args.out_prefix == "tier2" || args.out_prefix == "tier2_latest" {
         "tier2_multiturn_latest"
     } else {
         args.out_prefix.as_str()

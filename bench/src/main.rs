@@ -342,9 +342,9 @@ fn print_usage() {
          [--rg-bin rg] [--out-dir bench/results] [--skip-rg]"
     );
     eprintln!(
-        "  tier2  [--harness agy|opencode] [--tasks all|<csv>] [--model <slug>] \
-         [--binary ./target/release/setu] [--out-dir bench/results] \
-         [--out-prefix tier2_latest] [--print-timeout 180]"
+        "  tier2  [--harness agy|opencode] [--tasks-file bench/tier2_tasks.json] \
+         [--tasks all|<csv>] [--model <slug>] [--binary ./target/release/setu] \
+         [--out-dir bench/results] [--out-prefix tier2] [--print-timeout 240]"
     );
 }
 
