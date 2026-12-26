@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use crate::graph::resolve::SymbolTarget;
 use crate::graph::{GraphDirection, GraphEngine, GraphNeighbor, InspectRequest, InspectResult};
 use crate::lsp::LspPool;
-use crate::mcp::snippets::{format_anchor_window, format_symbol_snippet, read_single_line};
+use crate::mcp::snippets::{
+    format_anchor_window, format_merged_windows, format_symbol_snippet, read_line_range,
+};
 use crate::search::{
     AnchorHit, AnchorSearchQuery, MatchTier, RepoMapRequest, ResolvedAnchorOwner, SymbolHit,
     SymbolSearchQuery,
@@ -30,8 +32,11 @@ const BATCH_LIMIT_CAP: usize = 4;
 const BATCH_SYMBOL_SNIPPET_TOP_N: usize = 1;
 const BATCH_SYMBOL_SNIPPET_MAX_LINES: usize = 10;
 const BATCH_ANCHOR_SNIPPET_TOP_N: usize = 1;
-const INSPECT_TARGET_MAX_LINES: usize = 12;
-const INSPECT_CALLSITE_MAX_LINES: usize = 2;
+const INSPECT_BATCH_MAX_ITEMS: usize = 8;
+const INSPECT_TARGET_MAX_LINES: usize = 25;
+const INSPECT_CALLSITE_DEFAULT_CONTEXT: u32 = 2;
+const INSPECT_CALLSITE_MAX_CONTEXT: u32 = 5;
+const INSPECT_CALLSITE_TOTAL_LINE_CAP: usize = 120;
 const DEFAULT_SEARCH_LIMIT: usize = 8;
 
 /// Returns compact MCP `tools/list` schema definitions for all 3 Setu tools.
@@ -69,16 +74,20 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "inspect_symbol",
-            "description": "ONLY for caller/callee call-graph or blast-radius (not plain lookups). Returns 1-based call-site snippets.",
+            "description": "Call-graph/call-sites: verbatim windows (single) or compact summary (batch symbol_ids/queries).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "symbol_id": { "type": "integer" },
+                    "symbol_ids": { "type": "array", "items": { "type": "integer" }, "minItems": 1, "maxItems": 8 },
                     "name": { "type": "string" },
+                    "query": { "type": "string" },
+                    "queries": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 8 },
                     "file_path": { "type": "string" },
                     "direction": { "type": "string", "enum": ["both", "incoming", "outgoing"], "default": "both" },
                     "depth": { "type": "integer", "minimum": 1, "maximum": 2, "default": 1 },
                     "max_edges": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 },
+                    "context_lines": { "type": "integer", "minimum": 0, "maximum": 5 },
                     "force_refresh": { "type": "boolean", "default": false },
                     "include_code": { "type": "boolean", "default": true }
                 }
@@ -298,32 +307,87 @@ fn edge_kind_label(kind: EdgeKind) -> &'static str {
 }
 
 struct ParsedInspectArgs<'a> {
-    target: SymbolTarget<'a>,
+    targets: Vec<SymbolTarget<'a>>,
+    is_batch: bool,
     direction: GraphDirection,
     depth: u8,
     max_edges: usize,
+    context_lines: u32,
     force_refresh: bool,
     include_code: bool,
 }
 
 fn parse_inspect_args(args: &Value) -> Result<ParsedInspectArgs<'_>, String> {
-    let symbol_id = optional_u32(args, "symbol_id")?;
-    let name = optional_str(args, "name")?;
     let file_path = optional_str(args, "file_path")?;
 
-    let target = if let Some(id) = symbol_id {
-        SymbolTarget::ById(SymbolId(id))
-    } else if let Some(raw_name) = name {
+    let (targets, is_batch) = if let Some(val) = args.get("symbol_ids")
+        && !val.is_null()
+    {
+        let arr = val
+            .as_array()
+            .ok_or_else(|| "parameter 'symbol_ids' must be an array of integers".to_string())?;
+        if arr.is_empty() || arr.len() > INSPECT_BATCH_MAX_ITEMS {
+            return Err(format!(
+                "parameter 'symbol_ids' must contain 1 to {INSPECT_BATCH_MAX_ITEMS} items"
+            ));
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let id = item
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| "parameter 'symbol_ids' items must be u32 integers".to_string())?;
+            out.push(SymbolTarget::ById(SymbolId(id)));
+        }
+        (out, true)
+    } else if let Some(val) = args.get("queries")
+        && !val.is_null()
+    {
+        let arr = val
+            .as_array()
+            .ok_or_else(|| "parameter 'queries' must be an array of strings".to_string())?;
+        if arr.is_empty() || arr.len() > INSPECT_BATCH_MAX_ITEMS {
+            return Err(format!(
+                "parameter 'queries' must contain 1 to {INSPECT_BATCH_MAX_ITEMS} items"
+            ));
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let raw = item
+                .as_str()
+                .ok_or_else(|| "parameter 'queries' items must be strings".to_string())?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err("parameter 'queries' items must be non-empty strings".to_string());
+            }
+            out.push(SymbolTarget::ByName {
+                name: trimmed,
+                file_path,
+            });
+        }
+        (out, true)
+    } else if let Some(id) = optional_u32(args, "symbol_id")? {
+        (vec![SymbolTarget::ById(SymbolId(id))], false)
+    } else if let Some(raw_name) = optional_str(args, "name")?.or(optional_str(args, "query")?) {
         let trimmed = raw_name.trim();
         if trimmed.is_empty() {
-            return Err("invalid input: provide symbol_id or a non-empty name".to_string());
+            return Err(
+                "invalid input: provide symbol_id/symbol_ids or non-empty name/query/queries"
+                    .to_string(),
+            );
         }
-        SymbolTarget::ByName {
-            name: trimmed,
-            file_path,
-        }
+        (
+            vec![SymbolTarget::ByName {
+                name: trimmed,
+                file_path,
+            }],
+            false,
+        )
     } else {
-        return Err("invalid input: provide symbol_id or a non-empty name".to_string());
+        return Err(
+            "invalid input: provide symbol_id/symbol_ids or non-empty name/query/queries"
+                .to_string(),
+        );
     };
 
     let direction = match optional_str(args, "direction")? {
@@ -336,11 +400,23 @@ fn parse_inspect_args(args: &Value) -> Result<ParsedInspectArgs<'_>, String> {
     let force_refresh = optional_bool(args, "force_refresh", false)?;
     let include_code = optional_bool(args, "include_code", true)?;
 
+    let default_ctx = if is_batch || !include_code {
+        0
+    } else {
+        INSPECT_CALLSITE_DEFAULT_CONTEXT
+    };
+    let context_lines = match optional_u32(args, "context_lines")? {
+        Some(v) => v.min(INSPECT_CALLSITE_MAX_CONTEXT),
+        None => default_ctx,
+    };
+
     Ok(ParsedInspectArgs {
-        target,
+        targets,
+        is_batch,
         direction,
         depth,
         max_edges,
+        context_lines,
         force_refresh,
         include_code,
     })
@@ -384,42 +460,120 @@ fn format_neighbor_line(n: &GraphNeighbor) -> String {
     )
 }
 
-fn format_neighbor_with_code(
-    root: &Path,
-    n: &GraphNeighbor,
-    call_site_file: &str,
-    include_code: bool,
-) -> String {
-    let mut out = format_neighbor_line(n);
-    if !include_code {
-        return out;
-    }
-
-    if !n.call_lines.is_empty() && n.depth == 1 {
-        let mut emitted = 0usize;
-        for &line_idx in n.call_lines.iter().take(INSPECT_CALLSITE_MAX_LINES) {
-            if let Some(src) = read_single_line(root, call_site_file, line_idx) {
-                out.push_str(&format!("\n  {}|{src}", line_idx.saturating_add(1)));
-                emitted += 1;
-            }
-        }
-        if emitted > 0 {
-            return out;
-        }
-    }
-
-    if let Some(def_src) = read_single_line(root, &n.file_path, n.start_line) {
-        out.push_str(&format!("\n  {}|{def_src}", n.start_line.saturating_add(1)));
-    }
-    out
+fn read_single_verbatim_line(root: &Path, rel_path: &str, line_idx: u32) -> Option<String> {
+    let lines = read_line_range(root, rel_path, line_idx, line_idx, 1)?;
+    let (_, text) = lines.into_iter().next()?;
+    Some(text)
 }
 
-/// Formats an `InspectResult` with 1-based line numbers and optional inline snippets.
+struct EdgeSectionOpts<'a> {
+    label: &'a str,
+    repo_root: &'a Path,
+    target_file_path: &'a str,
+    is_incoming: bool,
+    include_code: bool,
+    context_lines: u32,
+}
+
+fn format_edge_section(
+    out: &mut String,
+    neighbors: &[GraphNeighbor],
+    total: usize,
+    opts: &EdgeSectionOpts<'_>,
+    remaining_callsite_lines: &mut usize,
+) {
+    out.push_str(&format!("\n{} ({}/{total}):", opts.label, neighbors.len()));
+    if neighbors.is_empty() {
+        out.push_str("\n  (none)");
+        return;
+    }
+
+    if !opts.include_code || opts.context_lines == 0 {
+        for n in neighbors {
+            out.push('\n');
+            out.push_str(&format_neighbor_line(n));
+        }
+        return;
+    }
+
+    // Emit metadata lines and merged verbatim windows grouped by call-site file so overlapping
+    // windows from adjacent edges in the same file are never printed twice.
+    let mut file_order: Vec<&str> = Vec::new();
+    let mut file_lines: std::collections::HashMap<&str, Vec<u32>> =
+        std::collections::HashMap::new();
+
+    for n in neighbors {
+        out.push('\n');
+        out.push_str(&format_neighbor_line(n));
+        if n.depth != 1 {
+            continue;
+        }
+        if !n.call_lines.is_empty() {
+            let cs_file = if opts.is_incoming {
+                n.file_path.as_str()
+            } else {
+                opts.target_file_path
+            };
+            if !file_lines.contains_key(cs_file) {
+                file_order.push(cs_file);
+            }
+            file_lines
+                .entry(cs_file)
+                .or_default()
+                .extend_from_slice(&n.call_lines);
+        } else if *remaining_callsite_lines > 0
+            && let Some(def_src) =
+                read_single_verbatim_line(opts.repo_root, &n.file_path, n.start_line)
+        {
+            out.push_str(&format!("\n  {}|{def_src}", n.start_line.saturating_add(1)));
+            *remaining_callsite_lines = remaining_callsite_lines.saturating_sub(1);
+        }
+    }
+
+    for cs_file in file_order {
+        let Some(lines) = file_lines.get(cs_file) else {
+            continue;
+        };
+        if *remaining_callsite_lines == 0 {
+            out.push_str("\n  ... (call-site line cap reached; metadata only above)");
+            break;
+        }
+        if let Some((window, emitted)) = format_merged_windows(
+            opts.repo_root,
+            cs_file,
+            lines,
+            opts.context_lines,
+            *remaining_callsite_lines,
+        ) {
+            out.push_str(&format!("\n  -- {cs_file} --\n{window}"));
+            *remaining_callsite_lines = remaining_callsite_lines.saturating_sub(emitted);
+        }
+    }
+}
+
+/// Formats an `InspectResult` with 1-based line numbers and optional verbatim edit-ready snippets.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn format_inspect_result(
     res: &InspectResult,
     direction: GraphDirection,
     repo_root: &Path,
     include_code: bool,
+) -> String {
+    let ctx = if include_code {
+        INSPECT_CALLSITE_DEFAULT_CONTEXT
+    } else {
+        0
+    };
+    format_inspect_result_with_context(res, direction, repo_root, include_code, ctx)
+}
+
+/// Formats an `InspectResult` with explicit `context_lines` (`0` for compact metadata-only edges).
+pub(crate) fn format_inspect_result_with_context(
+    res: &InspectResult,
+    direction: GraphDirection,
+    repo_root: &Path,
+    include_code: bool,
+    context_lines: u32,
 ) -> String {
     let source = if res.from_cache { "cache" } else { "lsp" };
     let mut out = format!(
@@ -437,6 +591,7 @@ pub(crate) fn format_inspect_result(
     }
 
     if include_code
+        && context_lines > 0
         && let Some(snip) = format_symbol_snippet(
             repo_root,
             &res.target_file_path,
@@ -449,46 +604,42 @@ pub(crate) fn format_inspect_result(
         out.push_str(&snip);
     }
 
+    let mut remaining_callsite_lines = INSPECT_CALLSITE_TOTAL_LINE_CAP;
+
     if matches!(direction, GraphDirection::Both | GraphDirection::Incoming) {
-        out.push_str(&format!(
-            "\nIncoming ({}/{}):",
-            res.incoming.len(),
-            res.total_incoming
-        ));
-        if res.incoming.is_empty() {
-            out.push_str("\n  (none)");
-        } else {
-            for n in &res.incoming {
-                out.push('\n');
-                out.push_str(&format_neighbor_with_code(
-                    repo_root,
-                    n,
-                    &n.file_path,
-                    include_code,
-                ));
-            }
-        }
+        let opts = EdgeSectionOpts {
+            label: "Incoming",
+            repo_root,
+            target_file_path: &res.target_file_path,
+            is_incoming: true,
+            include_code,
+            context_lines,
+        };
+        format_edge_section(
+            &mut out,
+            &res.incoming,
+            res.total_incoming,
+            &opts,
+            &mut remaining_callsite_lines,
+        );
     }
 
     if matches!(direction, GraphDirection::Both | GraphDirection::Outgoing) {
-        out.push_str(&format!(
-            "\nOutgoing ({}/{}):",
-            res.outgoing.len(),
-            res.total_outgoing
-        ));
-        if res.outgoing.is_empty() {
-            out.push_str("\n  (none)");
-        } else {
-            for n in &res.outgoing {
-                out.push('\n');
-                out.push_str(&format_neighbor_with_code(
-                    repo_root,
-                    n,
-                    &res.target_file_path,
-                    include_code,
-                ));
-            }
-        }
+        let opts = EdgeSectionOpts {
+            label: "Outgoing",
+            repo_root,
+            target_file_path: &res.target_file_path,
+            is_incoming: false,
+            include_code,
+            context_lines,
+        };
+        format_edge_section(
+            &mut out,
+            &res.outgoing,
+            res.total_outgoing,
+            &opts,
+            &mut remaining_callsite_lines,
+        );
     }
 
     out
@@ -524,24 +675,67 @@ fn handle_inspect_symbol(
         Err(msg) => return tool_err(msg),
     };
 
-    let req = InspectRequest {
-        target: parsed.target,
-        direction: parsed.direction,
-        depth: parsed.depth,
-        max_edges: parsed.max_edges,
-        force_refresh: parsed.force_refresh,
-    };
-
     let repo_root = workspace.repo_root().to_path_buf();
-    match workspace.inspect_symbol(graph, lsp, &req) {
-        Ok(res) => tool_ok(format_inspect_result(
-            &res,
-            parsed.direction,
-            &repo_root,
-            parsed.include_code,
-        )),
-        Err(err) => tool_err(err.to_string()),
+
+    if !parsed.is_batch {
+        let target = parsed.targets[0];
+        let req = InspectRequest {
+            target,
+            direction: parsed.direction,
+            depth: parsed.depth,
+            max_edges: parsed.max_edges,
+            force_refresh: parsed.force_refresh,
+        };
+        return match workspace.inspect_symbol(graph, lsp, &req) {
+            Ok(res) => tool_ok(format_inspect_result_with_context(
+                &res,
+                parsed.direction,
+                &repo_root,
+                parsed.include_code,
+                parsed.context_lines,
+            )),
+            Err(err) => tool_err(err.to_string()),
+        };
     }
+
+    let mut sections = Vec::with_capacity(parsed.targets.len());
+    for (idx, target) in parsed.targets.iter().copied().enumerate() {
+        let req = InspectRequest {
+            target,
+            direction: parsed.direction,
+            depth: parsed.depth,
+            max_edges: parsed.max_edges,
+            force_refresh: parsed.force_refresh,
+        };
+        let n = idx + 1;
+        match workspace.inspect_symbol(graph, lsp, &req) {
+            Ok(res) => {
+                let header = format!(
+                    "=== [{n}] {} ({}:{}-{}) ===",
+                    res.target.qualified_name,
+                    res.target_file_path,
+                    res.target.start_line.saturating_add(1),
+                    res.target.end_line.saturating_add(1),
+                );
+                let body = format_inspect_result_with_context(
+                    &res,
+                    parsed.direction,
+                    &repo_root,
+                    parsed.include_code,
+                    parsed.context_lines,
+                );
+                sections.push(format!("{header}\n{body}"));
+            }
+            Err(err) => {
+                let label = match target {
+                    SymbolTarget::ById(id) => format!("sym:{}", id.0),
+                    SymbolTarget::ByName { name, .. } => name.to_string(),
+                };
+                sections.push(format!("=== [{n}] {label} (error) ===\n{err}"));
+            }
+        }
+    }
+    tool_ok(sections.join("\n\n"))
 }
 
 fn handle_get_repo_map(workspace: &WorkspaceIndex, args: &Value) -> Value {
@@ -957,8 +1151,8 @@ mod tests {
         assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
         let compact = serde_json::to_string(&defs).unwrap();
         assert!(
-            compact.len() < 1_700,
-            "tools/list exceeded 1700B budget: {} bytes",
+            compact.len() < 1_900,
+            "tools/list exceeded 1900B budget: {} bytes",
             compact.len()
         );
     }
@@ -968,6 +1162,12 @@ mod tests {
         assert!(parse_inspect_args(&json!({})).is_err());
         assert!(parse_inspect_args(&json!({ "name": "   " })).is_err());
         assert!(parse_inspect_args(&json!({ "name": "foo", "direction": "sideways" })).is_err());
+        assert!(parse_inspect_args(&json!({ "symbol_ids": [] })).is_err());
+        assert!(parse_inspect_args(&json!({ "queries": [] })).is_err());
+        let too_many_ids: Vec<u32> = (0..9).collect();
+        assert!(parse_inspect_args(&json!({ "symbol_ids": too_many_ids })).is_err());
+        let too_many_q: Vec<String> = (0..9).map(|i| format!("q{i}")).collect();
+        assert!(parse_inspect_args(&json!({ "queries": too_many_q })).is_err());
 
         let by_id_json = json!({
             "symbol_id": 42,
@@ -977,11 +1177,46 @@ mod tests {
             "force_refresh": true
         });
         let by_id = parse_inspect_args(&by_id_json).unwrap();
-        assert_eq!(by_id.target, SymbolTarget::ById(SymbolId(42)));
+        assert!(!by_id.is_batch);
+        assert_eq!(by_id.targets, vec![SymbolTarget::ById(SymbolId(42))]);
         assert_eq!(by_id.direction, GraphDirection::Incoming);
         assert_eq!(by_id.depth, 2);
         assert_eq!(by_id.max_edges, 5);
+        assert_eq!(by_id.context_lines, INSPECT_CALLSITE_DEFAULT_CONTEXT);
         assert!(by_id.force_refresh);
+
+        let by_query_json = json!({
+            "query": "TurboStore",
+            "file_path": "src/store/turbo.rs",
+            "context_lines": 99
+        });
+        let by_query = parse_inspect_args(&by_query_json).unwrap();
+        assert!(!by_query.is_batch);
+        assert_eq!(
+            by_query.targets,
+            vec![SymbolTarget::ByName {
+                name: "TurboStore",
+                file_path: Some("src/store/turbo.rs")
+            }]
+        );
+        assert_eq!(by_query.context_lines, INSPECT_CALLSITE_MAX_CONTEXT);
+
+        let batch_ids_json = json!({ "symbol_ids": [1, 2] });
+        let batch_ids = parse_inspect_args(&batch_ids_json).unwrap();
+        assert!(batch_ids.is_batch);
+        assert_eq!(batch_ids.context_lines, 0);
+        assert_eq!(
+            batch_ids.targets,
+            vec![
+                SymbolTarget::ById(SymbolId(1)),
+                SymbolTarget::ById(SymbolId(2)),
+            ]
+        );
+
+        let batch_q_json = json!({ "queries": ["foo", "bar"], "context_lines": 1 });
+        let batch_q = parse_inspect_args(&batch_q_json).unwrap();
+        assert!(batch_q.is_batch);
+        assert_eq!(batch_q.context_lines, 1);
 
         let by_name_json = json!({
             "name": "TurboStore",
@@ -989,11 +1224,11 @@ mod tests {
         });
         let by_name = parse_inspect_args(&by_name_json).unwrap();
         assert_eq!(
-            by_name.target,
-            SymbolTarget::ByName {
+            by_name.targets,
+            vec![SymbolTarget::ByName {
                 name: "TurboStore",
                 file_path: Some("src/store/turbo.rs")
-            }
+            }]
         );
         assert_eq!(by_name.direction, GraphDirection::Both);
         assert_eq!(by_name.depth, 1);
@@ -1130,7 +1365,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         let mut target_src = String::new();
-        for i in 1..=20 {
+        for i in 1..=30 {
             target_src.push_str(&format!("fn line_{i}() {{}}\n"));
         }
         std::fs::write(dir.join("src/app.rs"), target_src).unwrap();
@@ -1149,7 +1384,7 @@ mod tests {
                 qualified_name: "app::target".to_string(),
                 kind: SymbolKind::Function,
                 start_line: 0,
-                end_line: 19,
+                end_line: 29,
                 start_byte: 0,
                 end_byte: 100,
                 signature: "fn target()".to_string(),
@@ -1189,12 +1424,87 @@ mod tests {
         };
 
         let formatted = format_inspect_result(&res, GraphDirection::Both, &dir, true);
+        let compact = format_inspect_result_with_context(&res, GraphDirection::Both, &dir, true, 0);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(formatted.contains("1|fn line_1() {}"));
-        assert!(formatted.contains("... (+8 more lines)"));
-        assert!(formatted.contains("  2|target();"));
-        assert!(formatted.contains("  3|let x = target();"));
+        assert!(formatted.contains("... (+5 more lines)"));
+        // Verbatim leading indentation preserved on call-site windows (not trimmed).
+        assert!(formatted.contains("2|  target();"));
+        assert!(formatted.contains("3|  let x = target();"));
+        assert_eq!(formatted.matches("2|  target();").count(), 1);
         assert!(formatted.contains("  1|fn helper() {"));
+        // Compact batch default omits multi-line bodies.
+        assert!(!compact.contains("1|fn line_1() {}"));
+        assert!(!compact.contains("2|  target();"));
+        assert!(compact.contains("src/caller.rs:1-4 (calls, d1, at L2,L3) caller::a"));
+    }
+
+    #[test]
+    fn format_inspect_result_caps_total_callsite_lines() {
+        let dir = std::env::temp_dir().join(format!("setu_tools_cap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let big = (0..260)
+            .map(|i| format!("    call_{i}();\n"))
+            .collect::<String>();
+        std::fs::write(dir.join("src/a.rs"), &big).unwrap();
+        std::fs::write(dir.join("src/b.rs"), &big).unwrap();
+
+        let res = InspectResult {
+            target: Symbol {
+                id: SymbolId(1),
+                file_id: FileId(1),
+                name: "t".to_string(),
+                qualified_name: "t".to_string(),
+                kind: SymbolKind::Function,
+                start_line: 0,
+                end_line: 0,
+                start_byte: 0,
+                end_byte: 1,
+                signature: "fn t()".to_string(),
+                docstring: String::new(),
+                is_test: false,
+                is_public: true,
+            },
+            target_file_path: "src/a.rs".to_string(),
+            incoming: vec![
+                GraphNeighbor {
+                    symbol_id: SymbolId(2),
+                    name: "fa".to_string(),
+                    qualified_name: "fa".to_string(),
+                    kind: SymbolKind::Function,
+                    file_path: "src/a.rs".to_string(),
+                    start_line: 0,
+                    end_line: 199,
+                    edge_kind: EdgeKind::Calls,
+                    depth: 1,
+                    call_lines: (0..240).step_by(18).collect(),
+                },
+                GraphNeighbor {
+                    symbol_id: SymbolId(3),
+                    name: "fb".to_string(),
+                    qualified_name: "fb".to_string(),
+                    kind: SymbolKind::Function,
+                    file_path: "src/b.rs".to_string(),
+                    start_line: 0,
+                    end_line: 249,
+                    edge_kind: EdgeKind::Calls,
+                    depth: 1,
+                    call_lines: (0..240).step_by(18).collect(),
+                },
+            ],
+            outgoing: Vec::new(),
+            total_incoming: 2,
+            total_outgoing: 0,
+            from_cache: true,
+            lsp_note: None,
+        };
+
+        let formatted =
+            format_inspect_result_with_context(&res, GraphDirection::Incoming, &dir, true, 5);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(formatted.contains("call-site line cap reached"));
+        assert!(formatted.contains("src/b.rs:1-250"));
     }
 
     #[test]

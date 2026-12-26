@@ -673,5 +673,22 @@ jv jv_invalid_with_msg(jv);
             .extract("src/jv.c", hdr.as_bytes())
             .expect("c extract");
         assert!(out_c.symbols.is_empty());
+
+        let guarded = r#"
+#ifndef LOCFILE_H
+#define LOCFILE_H
+#include "jq.h"
+struct locfile {
+  int length;
+};
+struct locfile* locfile_init(jq_state *, const char *, const char *, int);
+#endif
+"#;
+        let out_g = CExtractor
+            .extract("src/locfile.h", guarded.as_bytes())
+            .expect("guarded header extract");
+        assert!(out_g.symbols.iter().any(|s| {
+            s.name == "locfile_init" && s.kind == SymbolKind::Function && s.start_line == 7
+        }));
     }
 }

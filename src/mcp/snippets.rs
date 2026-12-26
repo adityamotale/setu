@@ -8,13 +8,14 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-const MAX_SNIPPET_LINE_CHARS: usize = 200;
+const MAX_SNIPPET_LINE_CHARS: usize = 220;
 const BINARY_PROBE_LINES: u32 = 8;
 
 /// Reads a single trimmed source line at 0-based `line_idx` from `root.join(rel_path)`.
 ///
 /// Returns `None` if the file cannot be opened, appears binary, or lacks `line_idx`.
-pub(crate) fn read_single_line(root: &Path, rel_path: &str, line_idx: u32) -> Option<String> {
+#[cfg(test)]
+fn read_single_line(root: &Path, rel_path: &str, line_idx: u32) -> Option<String> {
     let lines = read_line_range(root, rel_path, line_idx, line_idx, 1)?;
     let (_, text) = lines.into_iter().next()?;
     Some(text.trim().to_string())
@@ -127,6 +128,106 @@ pub(crate) fn format_anchor_window(
     Some(out)
 }
 
+/// Merges overlapping `[line - radius ..= line + radius]` windows (0-based inclusive) into sorted,
+/// non-overlapping intervals.
+pub(crate) fn merge_line_windows(lines: &[u32], radius: u32) -> Vec<(u32, u32)> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let mut ranges: Vec<(u32, u32)> = lines
+        .iter()
+        .map(|&l| (l.saturating_sub(radius), l.saturating_add(radius)))
+        .collect();
+    ranges.sort_unstable_by_key(|&(start, end)| (start, end));
+
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut()
+            && start <= last.1.saturating_add(1)
+        {
+            if end > last.1 {
+                last.1 = end;
+            }
+        } else {
+            merged.push((start, end));
+        }
+    }
+    merged
+}
+
+/// Reads merged `±radius` windows around 0-based `call_lines` from `root.join(rel_path)`,
+/// preserving leading indentation verbatim (`<1based_line>|<exact_raw_line>`).
+///
+/// Adjacent or overlapping windows are merged so lines are never duplicated. Returns
+/// `(rendered_text, emitted_code_lines)`, or `None` if the file is unreadable/binary or
+/// `max_total_lines` is `0`.
+pub(crate) fn format_merged_windows(
+    root: &Path,
+    rel_path: &str,
+    call_lines: &[u32],
+    radius: u32,
+    max_total_lines: usize,
+) -> Option<(String, usize)> {
+    if max_total_lines == 0 || call_lines.is_empty() {
+        return None;
+    }
+    let windows = merge_line_windows(call_lines, radius);
+    if windows.is_empty() {
+        return None;
+    }
+
+    let path = root.join(rel_path);
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+
+    let last_needed = windows.last()?.1;
+    let mut win_idx = 0usize;
+    let mut emitted = 0usize;
+    let mut last_emitted_line: Option<u32> = None;
+    let mut out = String::with_capacity(windows.len() * 128);
+    let mut buf = Vec::with_capacity(256);
+    let mut cur_line: u32 = 0;
+
+    while cur_line <= last_needed && emitted < max_total_lines && win_idx < windows.len() {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        if cur_line < BINARY_PROBE_LINES && buf.contains(&0) {
+            return None;
+        }
+
+        while win_idx < windows.len() && cur_line > windows[win_idx].1 {
+            win_idx += 1;
+        }
+        if win_idx < windows.len() {
+            let (ws, we) = windows[win_idx];
+            if cur_line >= ws && cur_line <= we {
+                if let Some(prev) = last_emitted_line {
+                    if cur_line > prev.saturating_add(1) {
+                        out.push_str("\n  ...");
+                    }
+                    out.push('\n');
+                }
+                let raw = trim_line_endings(&buf);
+                let text = String::from_utf8_lossy(raw);
+                let capped = cap_chars(&text, MAX_SNIPPET_LINE_CHARS);
+                out.push_str(&format!("{}|{capped}", cur_line.saturating_add(1)));
+                last_emitted_line = Some(cur_line);
+                emitted += 1;
+            }
+        }
+        cur_line = cur_line.saturating_add(1);
+    }
+
+    if emitted == 0 {
+        None
+    } else {
+        Some((out, emitted))
+    }
+}
+
 fn trim_line_endings(bytes: &[u8]) -> &[u8] {
     let mut end = bytes.len();
     while end > 0 && matches!(bytes[end - 1], b'\n' | b'\r') {
@@ -216,5 +317,28 @@ mod tests {
         let line = read_single_line(&root.0, "utf8.txt", 0).unwrap();
         assert!(line.ends_with("..."));
         assert_eq!(line.chars().count(), MAX_SNIPPET_LINE_CHARS + 3);
+    }
+
+    #[test]
+    fn merged_windows_preserve_indentation_and_deduplicate_overlaps() {
+        let root = temp_root("merged");
+        let src = (0..15)
+            .map(|i| format!("    let v{i} = call({i});\n"))
+            .collect::<String>();
+        fs::write(root.0.join("m.rs"), src).unwrap();
+
+        // Lines 2 and 4 with radius 2 overlap (0..=4 and 2..=6 -> 0..=6).
+        // Line 12 with radius 2 is disjoint (10..=14).
+        let (text, count) = format_merged_windows(&root.0, "m.rs", &[4, 12, 2], 2, 50).unwrap();
+        assert_eq!(count, 12);
+        assert!(text.starts_with("1|    let v0 = call(0);"));
+        assert!(text.contains("7|    let v6 = call(6);\n  ...\n11|    let v10 = call(10);"));
+        assert_eq!(text.matches("4|    let v3 = call(3);").count(), 1);
+        assert!(text.ends_with("15|    let v14 = call(14);"));
+
+        // Cap enforcement stops cleanly at max_total_lines.
+        let (capped, cap_count) = format_merged_windows(&root.0, "m.rs", &[2, 12], 2, 4).unwrap();
+        assert_eq!(cap_count, 4);
+        assert_eq!(capped.lines().count(), 4);
     }
 }

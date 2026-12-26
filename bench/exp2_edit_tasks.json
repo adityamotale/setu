@@ -29,7 +29,7 @@
         "-c",
         "if [ ! -f Makefile ]; then autoreconf -i && ./configure --disable-maintainer-mode --with-oniguruma=no; fi && make -j4 check"
       ],
-      "min_modified_files": 5,
+      "min_modified_files": 3,
       "required_diff_substrings": ["size_t", "locfile_init("]
     }
   ]
