@@ -453,6 +453,95 @@ impl WorkspaceIndex {
         graph.inspect_symbol(store, lsp, req)
     }
 
+    /// Immediately re-indexes the given repo-relative file paths into `TurboStore` and the warm
+    /// `SearchEngine`, returning all invalidated `SymbolId`s so callers can evict stale graph
+    /// edges.
+    pub(crate) fn reindex_files(&mut self, rel_paths: &[String]) -> Result<Vec<SymbolId>> {
+        let mut invalidated = Vec::new();
+        let mut changed = false;
+
+        for rel_path in rel_paths {
+            let abs_path = self.repo_root.join(rel_path);
+            let stored = self.store()?.get_file_by_path(rel_path)?;
+            let language = io::detect_language(&abs_path);
+
+            if language == Language::Unknown {
+                if let Some(meta) = stored {
+                    let old_sym_ids = self.file_symbol_ids(meta.id)?;
+                    self.store_mut()?.remove_file(meta.id)?;
+                    self.search.remove_file(meta.id, &old_sym_ids);
+                    invalidated.extend(old_sym_ids);
+                    changed = true;
+                }
+                continue;
+            }
+
+            let Some(bytes) = io::read_source_file(&abs_path, io::MAX_FILE_BYTES)? else {
+                if let Some(meta) = stored {
+                    let old_sym_ids = self.file_symbol_ids(meta.id)?;
+                    self.store_mut()?.remove_file(meta.id)?;
+                    self.search.remove_file(meta.id, &old_sym_ids);
+                    invalidated.extend(old_sym_ids);
+                    changed = true;
+                }
+                continue;
+            };
+
+            let content_hash = io::hash_content(&bytes);
+            let fs_meta = std::fs::metadata(&abs_path)?;
+            let size_bytes = fs_meta.len();
+            let modified_unix_secs = fs_meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let extracted = match extract::extract_file(language, rel_path, &bytes) {
+                Ok(ext) => ext,
+                Err(err) => {
+                    eprintln!("extract error in {rel_path}: {err}");
+                    continue;
+                }
+            };
+
+            let (file_id, old_sym_ids) = match stored {
+                Some(meta) => {
+                    let old = self.file_symbol_ids(meta.id)?;
+                    (meta.id, old)
+                }
+                None => {
+                    let id = FileId(self.next_file_id);
+                    self.next_file_id = self.next_file_id.saturating_add(1);
+                    (id, Vec::new())
+                }
+            };
+
+            let batch = self.build_batch(
+                file_id,
+                rel_path.clone(),
+                language,
+                content_hash,
+                modified_unix_secs,
+                size_bytes,
+                extracted,
+            );
+            let meta = batch.file.clone();
+            let new_syms = batch.symbols.clone();
+            self.store_mut()?.upsert_file_index(batch)?;
+            self.search
+                .update_file_symbols(meta, &old_sym_ids, &new_syms);
+            invalidated.extend(old_sym_ids);
+            changed = true;
+        }
+
+        if changed {
+            self.store_mut()?.flush()?;
+        }
+        self.last_sync = Some(Instant::now());
+        Ok(invalidated)
+    }
+
     /// Returns the canonical repository root path associated with this index.
     pub(crate) fn repo_root(&self) -> &Path {
         &self.repo_root

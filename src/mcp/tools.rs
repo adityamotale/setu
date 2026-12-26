@@ -1,11 +1,13 @@
 //! Compact MCP tool schemas, argument validation, and token-efficient plain-text formatting.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::graph::resolve::SymbolTarget;
 use crate::graph::{GraphDirection, GraphEngine, GraphNeighbor, InspectRequest, InspectResult};
+use crate::io::detect_language;
 use crate::lsp::LspPool;
 use crate::mcp::snippets::{
     format_anchor_window, format_merged_windows, format_symbol_snippet, read_line_range,
@@ -38,8 +40,11 @@ const INSPECT_CALLSITE_DEFAULT_CONTEXT: u32 = 2;
 const INSPECT_CALLSITE_MAX_CONTEXT: u32 = 5;
 const INSPECT_CALLSITE_TOTAL_LINE_CAP: usize = 120;
 const DEFAULT_SEARCH_LIMIT: usize = 8;
+const APPLY_EDITS_MAX_ITEMS: usize = 64;
+const DIAGNOSTICS_SETTLE_TIMEOUT: Duration = Duration::from_millis(1_800);
+const DIAGNOSTICS_MAX_ENTRIES: usize = 20;
 
-/// Returns compact MCP `tools/list` schema definitions for all 3 Setu tools.
+/// Returns compact MCP `tools/list` schema definitions for all 4 Setu tools.
 pub(crate) fn tool_definitions() -> Value {
     json!([
         {
@@ -90,6 +95,32 @@ pub(crate) fn tool_definitions() -> Value {
                     "context_lines": { "type": "integer", "minimum": 0, "maximum": 5 },
                     "force_refresh": { "type": "boolean", "default": false },
                     "include_code": { "type": "boolean", "default": true }
+                }
+            }
+        },
+        {
+            "name": "apply_edits",
+            "description": "Atomic multi-file exact-match edits with re-index & LSP diagnostics.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["edits"],
+                "properties": {
+                    "edits": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 64,
+                        "items": {
+                            "type": "object",
+                            "required": ["file", "old_str", "new_str"],
+                            "properties": {
+                                "file": { "type": "string" },
+                                "old_str": { "type": "string" },
+                                "new_str": { "type": "string" },
+                                "replace_all": { "type": "boolean", "default": false }
+                            }
+                        }
+                    },
+                    "check_diagnostics": { "type": "boolean", "default": true }
                 }
             }
         }
@@ -658,10 +689,373 @@ pub(crate) fn call_tool(
         "get_repo_map" => handle_get_repo_map(workspace, args),
         "search" => handle_search(workspace, args),
         "inspect_symbol" => handle_inspect_symbol(workspace, graph, lsp, args),
+        "apply_edits" => handle_apply_edits(workspace, graph, lsp, args),
         other => tool_err(format!(
-            "unknown tool '{other}'; available tools: get_repo_map, search, inspect_symbol"
+            "unknown tool '{other}'; available tools: get_repo_map, search, inspect_symbol, apply_edits"
         )),
     }
+}
+
+struct ParsedEditItem<'a> {
+    file: &'a str,
+    old_str: &'a str,
+    new_str: &'a str,
+    replace_all: bool,
+}
+
+struct EditFileBuffer {
+    rel_path: String,
+    abs_path: PathBuf,
+    original: String,
+    current: String,
+    added_lines: usize,
+    removed_lines: usize,
+}
+
+fn parse_apply_edits_args(args: &Value) -> Result<(Vec<ParsedEditItem<'_>>, bool), String> {
+    let arr = args
+        .get("edits")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "parameter 'edits' must be a non-empty array".to_string())?;
+    if arr.is_empty() {
+        return Err("parameter 'edits' must be non-empty".to_string());
+    }
+    if arr.len() > APPLY_EDITS_MAX_ITEMS {
+        return Err(format!(
+            "parameter 'edits' exceeds maximum of {APPLY_EDITS_MAX_ITEMS} items"
+        ));
+    }
+
+    let check_diagnostics = optional_bool(args, "check_diagnostics", true)?;
+    let mut items = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| format!("edit #{idx}: must be an object"))?;
+        let file = obj
+            .get("file")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("edit #{idx}: missing string parameter 'file'"))?;
+        if file.trim().is_empty() {
+            return Err(format!("edit #{idx}: parameter 'file' must be non-empty"));
+        }
+        let old_str = obj
+            .get("old_str")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("edit #{idx} ({file}): missing string parameter 'old_str'"))?;
+        if old_str.is_empty() {
+            return Err(format!("edit #{idx} ({file}): 'old_str' must be non-empty"));
+        }
+        let new_str = obj
+            .get("new_str")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("edit #{idx} ({file}): missing string parameter 'new_str'"))?;
+        let replace_all = match obj.get("replace_all") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => {
+                return Err(format!(
+                    "edit #{idx} ({file}): 'replace_all' must be a boolean"
+                ));
+            }
+        };
+        items.push(ParsedEditItem {
+            file,
+            old_str,
+            new_str,
+            replace_all,
+        });
+    }
+    Ok((items, check_diagnostics))
+}
+
+fn resolve_edit_path(
+    repo_root: &Path,
+    canon_root: &Path,
+    raw_file: &str,
+) -> Result<(PathBuf, String), String> {
+    let candidate = Path::new(raw_file);
+    for comp in candidate.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err(format!("path escapes repo root: '{raw_file}'"));
+        }
+    }
+
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        repo_root.join(candidate)
+    };
+
+    let canon = std::fs::canonicalize(&joined)
+        .map_err(|err| format!("file not accessible '{raw_file}': {err}"))?;
+    if !canon.starts_with(canon_root) {
+        return Err(format!("path escapes repo root: '{raw_file}'"));
+    }
+    if !canon.is_file() {
+        return Err(format!("path is not a regular file: '{raw_file}'"));
+    }
+    let rel = canon
+        .strip_prefix(canon_root)
+        .map_err(|_| format!("path escapes repo root: '{raw_file}'"))?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok((canon, rel))
+}
+
+fn count_lines(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.lines().count()
+    }
+}
+
+fn atomic_write_file(abs_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = abs_path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("target file has no parent directory"))?;
+    let file_name = abs_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("edit");
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(".{file_name}.setu.{pid}.{nanos}.tmp"));
+    let orig_perms = std::fs::metadata(abs_path).ok().map(|m| m.permissions());
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp_path)?;
+        std::io::Write::write_all(&mut f, bytes)?;
+        f.sync_all()?;
+        if let Some(perms) = orig_perms {
+            let _ = std::fs::set_permissions(&tmp_path, perms);
+        }
+        std::fs::rename(&tmp_path, abs_path)
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+fn handle_apply_edits(
+    workspace: &mut WorkspaceIndex,
+    graph: &mut GraphEngine,
+    lsp: &mut LspPool,
+    args: &Value,
+) -> Value {
+    let (edits, check_diagnostics) = match parse_apply_edits_args(args) {
+        Ok(v) => v,
+        Err(msg) => return tool_err(msg),
+    };
+
+    let repo_root = workspace.repo_root().to_path_buf();
+    let canon_root = match std::fs::canonicalize(&repo_root) {
+        Ok(p) => p,
+        Err(err) => return tool_err(format!("failed to canonicalize repo root: {err}")),
+    };
+
+    // Phase 1: strict all-or-nothing validation in memory (zero disk writes).
+    let mut buffers: std::collections::HashMap<PathBuf, EditFileBuffer> =
+        std::collections::HashMap::new();
+    let mut file_order: Vec<PathBuf> = Vec::new();
+    let edit_count = edits.len();
+
+    for (idx, edit) in edits.iter().enumerate() {
+        let (canon_path, rel_path) = match resolve_edit_path(&repo_root, &canon_root, edit.file) {
+            Ok(v) => v,
+            Err(msg) => return tool_err(format!("edit #{idx} ({}): {msg}", edit.file)),
+        };
+
+        if !buffers.contains_key(&canon_path) {
+            let bytes = match std::fs::read(&canon_path) {
+                Ok(b) => b,
+                Err(err) => {
+                    return tool_err(format!(
+                        "edit #{idx} ({rel_path}): failed to read file: {err}"
+                    ));
+                }
+            };
+            let text = match String::from_utf8(bytes) {
+                Ok(s) => s,
+                Err(_) => {
+                    return tool_err(format!("edit #{idx} ({rel_path}): file is not valid UTF-8"));
+                }
+            };
+            file_order.push(canon_path.clone());
+            buffers.insert(
+                canon_path.clone(),
+                EditFileBuffer {
+                    rel_path: rel_path.clone(),
+                    abs_path: canon_path.clone(),
+                    original: text.clone(),
+                    current: text,
+                    added_lines: 0,
+                    removed_lines: 0,
+                },
+            );
+        }
+
+        let Some(buf) = buffers.get_mut(&canon_path) else {
+            return tool_err(format!("edit #{idx} ({rel_path}): internal buffer error"));
+        };
+
+        let match_count = buf.current.matches(edit.old_str).count();
+        if match_count == 0 {
+            return tool_err(format!("edit #{idx} ({rel_path}): no match found"));
+        }
+        if !edit.replace_all && match_count > 1 {
+            return tool_err(format!(
+                "edit #{idx} ({rel_path}): matched {match_count} times; provide more context or set replace_all: true"
+            ));
+        }
+
+        let old_lines = count_lines(edit.old_str);
+        let new_lines = count_lines(edit.new_str);
+        let applied_times = if edit.replace_all { match_count } else { 1 };
+        buf.current = if edit.replace_all {
+            buf.current.replace(edit.old_str, edit.new_str)
+        } else {
+            buf.current.replacen(edit.old_str, edit.new_str, 1)
+        };
+        buf.removed_lines = buf
+            .removed_lines
+            .saturating_add(old_lines.saturating_mul(applied_times));
+        buf.added_lines = buf
+            .added_lines
+            .saturating_add(new_lines.saturating_mul(applied_times));
+    }
+
+    // Phase 2: commit modified files atomically with rollback on mid-batch I/O error.
+    let mut committed: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut summaries: Vec<String> = Vec::new();
+    let mut modified_rel_paths: Vec<String> = Vec::new();
+    let mut lsp_targets: Vec<(crate::types::Language, PathBuf)> = Vec::new();
+    let mut skipped_non_code: Vec<String> = Vec::new();
+
+    for path in &file_order {
+        let Some(buf) = buffers.get(path) else {
+            continue;
+        };
+        if buf.current != buf.original {
+            if let Err(err) = atomic_write_file(&buf.abs_path, buf.current.as_bytes()) {
+                for (prev_path, prev_bytes) in committed.into_iter().rev() {
+                    let _ = atomic_write_file(&prev_path, &prev_bytes);
+                }
+                return tool_err(format!(
+                    "failed writing '{}' (all edits rolled back): {err}",
+                    buf.rel_path
+                ));
+            }
+            committed.push((buf.abs_path.clone(), buf.original.as_bytes().to_vec()));
+            modified_rel_paths.push(buf.rel_path.clone());
+        }
+        summaries.push(format!(
+            "{} (+{}/-{})",
+            buf.rel_path, buf.added_lines, buf.removed_lines
+        ));
+        if check_diagnostics {
+            let lang = detect_language(&buf.abs_path);
+            if lang != crate::types::Language::Unknown {
+                lsp_targets.push((lang, buf.abs_path.clone()));
+            } else {
+                skipped_non_code.push(buf.rel_path.clone());
+            }
+        }
+    }
+
+    // Phase 3: immediate workspace re-index + stale graph invalidation.
+    if !modified_rel_paths.is_empty() {
+        match workspace.reindex_files(&modified_rel_paths) {
+            Ok(old_ids) => {
+                if !old_ids.is_empty() {
+                    graph.invalidate_symbols(&old_ids);
+                }
+                graph.clear_session_cache();
+            }
+            Err(err) => {
+                eprintln!("apply_edits reindex error: {err}");
+            }
+        }
+    }
+
+    let mut out = format!(
+        "Applied {edit_count} edits across {} files: {}",
+        file_order.len(),
+        summaries.join(", ")
+    );
+
+    // Phase 4: warm-LSP diagnostics (never fails or rolls back an already-written edit).
+    if check_diagnostics {
+        let mut errors = 0usize;
+        let mut warnings = 0usize;
+        let mut lines: Vec<String> = Vec::new();
+        let mut skipped_notes: Vec<String> = Vec::new();
+
+        if !lsp_targets.is_empty() {
+            let file_diags = lsp.sync_and_diagnostics(&lsp_targets, DIAGNOSTICS_SETTLE_TIMEOUT);
+            for fd in file_diags {
+                let rel = fd
+                    .file
+                    .strip_prefix(&canon_root)
+                    .or_else(|_| fd.file.strip_prefix(&repo_root))
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| fd.file.to_string_lossy().into_owned());
+                if let Some(reason) = fd.skipped_reason {
+                    skipped_notes.push(reason);
+                    continue;
+                }
+                for d in fd.diagnostics {
+                    let sev = if d.severity == 1 {
+                        errors = errors.saturating_add(1);
+                        "error"
+                    } else {
+                        warnings = warnings.saturating_add(1);
+                        "warn"
+                    };
+                    if lines.len() < DIAGNOSTICS_MAX_ENTRIES {
+                        lines.push(format!(
+                            "{}:{}:{} [{sev}] {}",
+                            rel,
+                            d.line.saturating_add(1),
+                            d.col.saturating_add(1),
+                            d.message
+                        ));
+                    }
+                }
+            }
+        }
+
+        if errors > 0 || warnings > 0 {
+            out.push_str(&format!(
+                "\nDiagnostics: {errors} errors, {warnings} warnings"
+            ));
+            for line in lines {
+                out.push('\n');
+                out.push_str(&line);
+            }
+            let total = errors + warnings;
+            if total > DIAGNOSTICS_MAX_ENTRIES {
+                out.push_str(&format!(
+                    "\n... (+{} more diagnostics)",
+                    total - DIAGNOSTICS_MAX_ENTRIES
+                ));
+            }
+        } else if !skipped_notes.is_empty() && lsp_targets.len() == skipped_notes.len() {
+            out.push_str(&format!("\nDiagnostics: skipped ({})", skipped_notes[0]));
+        } else if !skipped_non_code.is_empty() && lsp_targets.is_empty() {
+            out.push_str("\nDiagnostics: skipped (non-code file)");
+        } else {
+            out.push_str("\nDiagnostics: 0 errors, 0 warnings");
+        }
+    }
+
+    tool_ok(out)
 }
 
 fn handle_inspect_symbol(
@@ -1143,18 +1537,219 @@ mod tests {
     use crate::types::{FileId, Symbol};
 
     #[test]
-    fn tool_definitions_exposes_three_compact_tools() {
+    fn tool_definitions_exposes_four_compact_tools() {
         let defs = tool_definitions();
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), 3);
+        assert_eq!(arr.len(), 4);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
+        assert_eq!(
+            names,
+            vec!["get_repo_map", "search", "inspect_symbol", "apply_edits"]
+        );
         let compact = serde_json::to_string(&defs).unwrap();
         assert!(
-            compact.len() < 1_900,
-            "tools/list exceeded 1900B budget: {} bytes",
+            compact.len() < 2_400,
+            "tools/list exceeded 2400B budget: {} bytes",
             compact.len()
         );
+    }
+
+    #[test]
+    fn apply_edits_atomic_success_and_instant_reindex() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repo = std::env::temp_dir().join(format!("setu_apply_ok_repo_{nanos}"));
+        let db = std::env::temp_dir().join(format!("setu_apply_ok_db_{nanos}"));
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(&db).unwrap();
+        std::fs::write(
+            repo.join("src/a.rs"),
+            "pub fn obsolete_zzz() -> u32 { 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src/b.rs"),
+            "pub fn caller_b() -> u32 { obsolete_zzz() }\n",
+        )
+        .unwrap();
+
+        let mut ws = WorkspaceIndex::open(&repo, &db).unwrap();
+        ws.sync().unwrap();
+        let mut graph = GraphEngine::new(repo.clone());
+        let mut lsp = LspPool::new(repo.clone(), crate::lsp::LspPoolConfig::default());
+
+        let resp = call_tool(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            "apply_edits",
+            &json!({
+                "edits": [
+                    {
+                        "file": "src/a.rs",
+                        "old_str": "obsolete_zzz",
+                        "new_str": "fresh_qqq"
+                    },
+                    {
+                        "file": "src/b.rs",
+                        "old_str": "obsolete_zzz",
+                        "new_str": "fresh_qqq"
+                    }
+                ],
+                "check_diagnostics": false
+            }),
+        );
+        assert_eq!(resp["isError"], false);
+        let text = resp["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Applied 2 edits across 2 files:"));
+
+        assert!(
+            std::fs::read_to_string(repo.join("src/a.rs"))
+                .unwrap()
+                .contains("fresh_qqq")
+        );
+        assert!(
+            std::fs::read_to_string(repo.join("src/b.rs"))
+                .unwrap()
+                .contains("fresh_qqq")
+        );
+
+        let hits = ws
+            .search_symbols(&SymbolSearchQuery {
+                query: "fresh_qqq",
+                limit: 5,
+                kind: None,
+                language: None,
+                path_prefix: None,
+                include_tests: true,
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        let old_hits = ws
+            .search_symbols(&SymbolSearchQuery {
+                query: "obsolete_zzz",
+                limit: 5,
+                kind: None,
+                language: None,
+                path_prefix: None,
+                include_tests: true,
+            })
+            .unwrap();
+        assert!(old_hits.is_empty());
+
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&db);
+    }
+
+    #[test]
+    fn apply_edits_rolls_back_all_on_validation_failure() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repo = std::env::temp_dir().join(format!("setu_apply_fail_repo_{nanos}"));
+        let db = std::env::temp_dir().join(format!("setu_apply_fail_db_{nanos}"));
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(&db).unwrap();
+        let orig_a = "pub fn keep_me() -> u32 { 1 }\n";
+        let orig_b = "fn dup() {}\nfn dup() {}\n";
+        std::fs::write(repo.join("src/a.rs"), orig_a).unwrap();
+        std::fs::write(repo.join("src/b.rs"), orig_b).unwrap();
+
+        let mut ws = WorkspaceIndex::open(&repo, &db).unwrap();
+        ws.sync().unwrap();
+        let mut graph = GraphEngine::new(repo.clone());
+        let mut lsp = LspPool::new(repo.clone(), crate::lsp::LspPoolConfig::default());
+
+        // Ambiguous match in file 2 must leave file 1 untouched.
+        let ambig = call_tool(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            "apply_edits",
+            &json!({
+                "edits": [
+                    { "file": "src/a.rs", "old_str": "keep_me", "new_str": "changed" },
+                    { "file": "src/b.rs", "old_str": "dup", "new_str": "uniq" }
+                ],
+                "check_diagnostics": false
+            }),
+        );
+        assert_eq!(ambig["isError"], true);
+        assert!(
+            ambig["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("matched 2 times")
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/a.rs")).unwrap(),
+            orig_a
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/b.rs")).unwrap(),
+            orig_b
+        );
+
+        // Path traversal rejected.
+        let trav = call_tool(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            "apply_edits",
+            &json!({
+                "edits": [
+                    { "file": "../outside.rs", "old_str": "a", "new_str": "b" }
+                ],
+                "check_diagnostics": false
+            }),
+        );
+        assert_eq!(trav["isError"], true);
+        assert!(
+            trav["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("escapes repo root")
+        );
+
+        // Empty old_str rejected.
+        let empty = call_tool(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            "apply_edits",
+            &json!({
+                "edits": [
+                    { "file": "src/a.rs", "old_str": "", "new_str": "x" }
+                ],
+                "check_diagnostics": false
+            }),
+        );
+        assert_eq!(empty["isError"], true);
+
+        // replace_all: true succeeds.
+        let rep_all = call_tool(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            "apply_edits",
+            &json!({
+                "edits": [
+                    { "file": "src/b.rs", "old_str": "dup", "new_str": "uniq", "replace_all": true }
+                ],
+                "check_diagnostics": false
+            }),
+        );
+        assert_eq!(rep_all["isError"], false);
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/b.rs")).unwrap(),
+            "fn uniq() {}\nfn uniq() {}\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&db);
     }
 
     #[test]

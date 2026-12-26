@@ -166,7 +166,7 @@ mod tests {
             assert_eq!(init["id"], 1);
             assert_eq!(init["result"]["serverInfo"]["name"], "setu");
             assert_eq!(list["id"], 2);
-            assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 3);
+            assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
             assert!(
                 handshake_ms < 500,
                 "control handshake took too long: {handshake_ms}ms"

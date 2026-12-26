@@ -116,9 +116,12 @@ fn binary_stdio_shim_end_to_end() {
     assert_eq!(list["jsonrpc"], "2.0");
     assert_eq!(list["id"], 2);
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
+    assert_eq!(
+        names,
+        vec!["get_repo_map", "search", "inspect_symbol", "apply_edits"]
+    );
 
     assert_eq!(call["jsonrpc"], "2.0");
     assert_eq!(call["id"], 3);

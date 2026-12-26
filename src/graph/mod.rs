@@ -929,6 +929,7 @@ mod tests {
                     references: true,
                     definition: true,
                     call_hierarchy: true,
+                    diagnostic: false,
                 },
                 incoming_calls: Vec::new(),
                 outgoing_calls: Vec::new(),
@@ -1424,6 +1425,7 @@ pub fn callee() {}
                 references: true,
                 definition: false,
                 call_hierarchy: false,
+                diagnostic: false,
             },
             incoming_calls: vec![],
             outgoing_calls: vec![],
@@ -1498,6 +1500,7 @@ pub fn callee() {}
                     references: true,
                     definition: true,
                     call_hierarchy: true,
+                    diagnostic: false,
                 })
             }
 

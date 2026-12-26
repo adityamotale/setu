@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use crate::error::{Result, SetuError};
 use crate::io::hash_content;
 use crate::lsp::client::{
-    LspCallHierarchyItem, LspCapabilities, LspClient, LspIncomingCall, LspLocation, LspOutgoingCall,
+    LspCallHierarchyItem, LspCapabilities, LspClient, LspDiagnostic, LspIncomingCall, LspLocation,
+    LspOutgoingCall,
 };
 use crate::lsp::config::{self, LspServerKind, LspServerSpec};
 use crate::lsp::coords::{self, LspPosition};
@@ -24,6 +25,15 @@ use crate::types::Language;
 type ServerKey = (LspServerKind, PathBuf);
 type DiscoverFn = Box<dyn Fn(Language) -> Result<LspServerSpec> + Send>;
 type SpawnFn = Box<dyn Fn(&LspServerSpec, &Path) -> Result<LspClient> + Send>;
+
+/// Outcome of syncing a modified file with its LSP server and collecting diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FileDiagnostics {
+    pub(crate) file: PathBuf,
+    pub(crate) language: Language,
+    pub(crate) diagnostics: Vec<LspDiagnostic>,
+    pub(crate) skipped_reason: Option<String>,
+}
 
 /// Timeout policy for `LspPool` lifecycle and query operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +223,126 @@ impl LspPool {
                 let _ = server.client.did_close(&doc.uri);
             }
         }
+    }
+
+    /// Syncs modified `files` with warm (or lazily spawned) LSP servers and collects
+    /// errors & warnings (`severity <= 2`) bounded by `settle_timeout`.
+    ///
+    /// Unsupported languages (e.g., `Language::C`), missing binaries, and server errors degrade
+    /// gracefully into per-file `skipped_reason` entries and never panic or fail the caller.
+    pub(crate) fn sync_and_diagnostics(
+        &mut self,
+        files: &[(Language, PathBuf)],
+        settle_timeout: Duration,
+    ) -> Vec<FileDiagnostics> {
+        let mut results: Vec<FileDiagnostics> = Vec::with_capacity(files.len());
+        let mut grouped: HashMap<ServerKey, Vec<(usize, PreparedDoc)>> = HashMap::new();
+        let mut key_order: Vec<ServerKey> = Vec::new();
+
+        for (lang, file_path) in files {
+            let abs_path = self.resolve_abs_path(file_path);
+            let idx = results.len();
+            results.push(FileDiagnostics {
+                file: file_path.clone(),
+                language: *lang,
+                diagnostics: Vec::new(),
+                skipped_reason: None,
+            });
+
+            if config::lsp_language_id(*lang, &abs_path).is_none() {
+                results[idx].skipped_reason = Some(format!("no LSP for {lang:?}"));
+                continue;
+            }
+
+            let doc = match self.prepare_document(*lang, &abs_path) {
+                Ok(d) => d,
+                Err(err) => {
+                    results[idx].skipped_reason = Some(format!("unavailable ({err})"));
+                    continue;
+                }
+            };
+
+            let key = match self.acquire_server_key(*lang, &abs_path) {
+                Ok(k) => k,
+                Err(err) => {
+                    results[idx].skipped_reason = Some(format!("unavailable ({err})"));
+                    continue;
+                }
+            };
+
+            if !grouped.contains_key(&key) {
+                key_order.push(key.clone());
+            }
+            grouped.entry(key).or_default().push((idx, doc));
+        }
+
+        let deadline = Instant::now() + settle_timeout;
+        for key in key_order {
+            let Some(entries) = grouped.remove(&key) else {
+                continue;
+            };
+            let mut evict = false;
+            let request_timeout = self.config.request_timeout;
+
+            if let Some(server) = self.servers.get_mut(&key) {
+                let mut uris = Vec::with_capacity(entries.len());
+                let mut synced: Vec<(usize, String)> = Vec::with_capacity(entries.len());
+                let all_uris: Vec<String> = entries.iter().map(|(_, d)| d.uri.clone()).collect();
+                let before_gens = server.client.snapshot_diag_generations(&all_uris);
+
+                for (idx, doc) in entries {
+                    match sync_document(server, &doc) {
+                        Ok(()) => {
+                            uris.push(doc.uri.clone());
+                            synced.push((idx, doc.uri));
+                        }
+                        Err(err) => {
+                            if is_dead_server_error(&err) {
+                                evict = true;
+                            }
+                            results[idx].skipped_reason = Some(format!("unavailable ({err})"));
+                        }
+                    }
+                }
+
+                if !uris.is_empty() && !evict {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    let fresh = server
+                        .client
+                        .wait_for_diagnostics(&uris, &before_gens, remaining);
+                    let supports_pull = server.client.capabilities().diagnostic;
+                    server.last_used = Instant::now();
+
+                    for (idx, uri) in synced {
+                        let diags = if !fresh.contains(&uri) && supports_pull {
+                            let pull_timeout = request_timeout.min(Duration::from_millis(800));
+                            match server.client.pull_diagnostics(&uri, pull_timeout) {
+                                Ok(d) => d,
+                                Err(err) => {
+                                    if is_dead_server_error(&err) {
+                                        evict = true;
+                                    }
+                                    server.client.diagnostics_for(&uri)
+                                }
+                            }
+                        } else {
+                            server.client.diagnostics_for(&uri)
+                        };
+                        results[idx].diagnostics =
+                            diags.into_iter().filter(|d| d.severity <= 2).collect();
+                    }
+                }
+                if !server.client.is_alive() {
+                    evict = true;
+                }
+            }
+
+            if evict {
+                self.servers.remove(&key);
+            }
+        }
+
+        results
     }
 
     /// Evicts and shuts down all servers idle for at least `config.idle_timeout`.
@@ -919,6 +1049,7 @@ mod tests {
                 references: true,
                 definition: true,
                 call_hierarchy: true,
+                diagnostic: false,
             }
         );
 
@@ -1189,6 +1320,106 @@ mod tests {
         assert_eq!(log.shutdown_received.load(Ordering::Relaxed), 1);
         assert_eq!(log.exit_received.load(Ordering::Relaxed), 1);
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sync_and_diagnostics_captures_errors_and_skips_unsupported_languages() {
+        let root = temp_dir("diag_pool");
+        write_file(&root.join("Cargo.toml"), "[package]\nname = \"d\"\n");
+        let rs_file = root.join("src/lib.rs");
+        let c_file = root.join("src/main.c");
+        write_file(&rs_file, "fn broken() { let x: u32 = \"nope\"; }\n");
+        write_file(&c_file, "int main() { return 0; }\n");
+
+        let spawns = Arc::new(AtomicUsize::new(0));
+        let spawns_c = Arc::clone(&spawns);
+        let handles = Arc::new(Mutex::new(Vec::new()));
+        let handles_c = Arc::clone(&handles);
+
+        let mut pool = LspPool::with_hooks(
+            root.clone(),
+            test_config(),
+            Box::new(fake_spec),
+            Box::new(move |_spec, _root| {
+                spawns_c.fetch_add(1, Ordering::Relaxed);
+                let (client, handle) = spawn_scripted_mock(|r, w| {
+                    while let Some(msg) = recv_json(r) {
+                        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                        let id = msg.get("id").cloned();
+                        match method {
+                            "initialize" => {
+                                send_json(
+                                    w,
+                                    &json!({
+                                        "jsonrpc": "2.0",
+                                        "id": id,
+                                        "result": { "capabilities": {} }
+                                    }),
+                                );
+                            }
+                            "textDocument/didOpen" => {
+                                let uri = msg["params"]["textDocument"]["uri"].clone();
+                                send_json(
+                                    w,
+                                    &json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "textDocument/publishDiagnostics",
+                                        "params": {
+                                            "uri": uri,
+                                            "diagnostics": [{
+                                                "range": {
+                                                    "start": { "line": 0, "character": 27 },
+                                                    "end": { "line": 0, "character": 33 }
+                                                },
+                                                "severity": 1,
+                                                "message": "mismatched types"
+                                            }]
+                                        }
+                                    }),
+                                );
+                            }
+                            "shutdown" => {
+                                send_json(
+                                    w,
+                                    &json!({ "jsonrpc": "2.0", "id": id, "result": null }),
+                                );
+                            }
+                            "exit" => break,
+                            _ => {}
+                        }
+                    }
+                });
+                handles_c.lock().unwrap().push(handle);
+                Ok(client)
+            }),
+        );
+
+        let files = vec![
+            (Language::Rust, rs_file.clone()),
+            (Language::C, c_file.clone()),
+        ];
+        let out = pool.sync_and_diagnostics(&files, Duration::from_secs(2));
+        assert_eq!(out.len(), 2);
+        assert_eq!(spawns.load(Ordering::Relaxed), 1);
+
+        assert!(out[0].skipped_reason.is_none());
+        assert_eq!(out[0].diagnostics.len(), 1);
+        assert_eq!(out[0].diagnostics[0].severity, 1);
+        assert_eq!(out[0].diagnostics[0].message, "mismatched types");
+
+        assert!(out[1].diagnostics.is_empty());
+        assert!(
+            out[1]
+                .skipped_reason
+                .as_deref()
+                .is_some_and(|s| s.contains("no LSP"))
+        );
+
+        pool.shutdown_all();
+        for handle in handles.lock().unwrap().drain(..) {
+            handle.join().unwrap();
+        }
         let _ = fs::remove_dir_all(&root);
     }
 

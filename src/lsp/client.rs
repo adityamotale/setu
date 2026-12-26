@@ -5,7 +5,7 @@
 //! and late responses with mismatched IDs, and preserves raw `CallHierarchyItem` JSON so
 //! server-specific `data` fields round-trip intact into `incomingCalls`/`outgoingCalls`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -25,6 +25,18 @@ pub(crate) struct LspCapabilities {
     pub(crate) references: bool,
     pub(crate) definition: bool,
     pub(crate) call_hierarchy: bool,
+    pub(crate) diagnostic: bool,
+}
+
+/// Normalized LSP diagnostic entry captured from `textDocument/publishDiagnostics`
+/// or `textDocument/diagnostic`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LspDiagnostic {
+    pub(crate) line: u32,
+    pub(crate) col: u32,
+    /// LSP severity: 1=error, 2=warning, 3=info, 4=hint.
+    pub(crate) severity: u8,
+    pub(crate) message: String,
 }
 
 /// Resolved LSP `Location` (or normalized `LocationLink` target).
@@ -70,6 +82,8 @@ pub(crate) struct LspClient {
     capabilities: LspCapabilities,
     server_status: AtomicU8,
     active_progress: Mutex<HashSet<String>>,
+    diagnostics: Mutex<HashMap<String, Vec<LspDiagnostic>>>,
+    diag_generation: Mutex<HashMap<String, u64>>,
 }
 
 impl LspClient {
@@ -87,6 +101,8 @@ impl LspClient {
             capabilities: LspCapabilities::default(),
             server_status: AtomicU8::new(SERVER_STATUS_UNKNOWN),
             active_progress: Mutex::new(HashSet::new()),
+            diagnostics: Mutex::new(HashMap::new()),
+            diag_generation: Mutex::new(HashMap::new()),
         }
     }
 
@@ -236,6 +252,8 @@ impl LspClient {
                     "references": {},
                     "definition": {},
                     "callHierarchy": {},
+                    "publishDiagnostics": {},
+                    "diagnostic": {},
                 },
                 "window": {
                     "workDoneProgress": true,
@@ -252,6 +270,7 @@ impl LspClient {
             references: capability_enabled(caps_val, "referencesProvider"),
             definition: capability_enabled(caps_val, "definitionProvider"),
             call_hierarchy: capability_enabled(caps_val, "callHierarchyProvider"),
+            diagnostic: capability_enabled(caps_val, "diagnosticProvider"),
         };
         self.capabilities = caps;
         self.notify("initialized", json!({}))?;
@@ -421,8 +440,138 @@ impl LspClient {
         Ok(())
     }
 
+    /// Snapshots current `publishDiagnostics` generation counters for `uris`.
+    pub(crate) fn snapshot_diag_generations(&self, uris: &[String]) -> HashMap<String, u64> {
+        let mut out = HashMap::with_capacity(uris.len());
+        if let Ok(gens) = self.diag_generation.lock() {
+            for uri in uris {
+                let norm = normalize_uri(uri);
+                let g = gens.get(&norm).copied().unwrap_or(0);
+                out.insert(norm, g);
+            }
+        }
+        out
+    }
+
+    /// Returns a clone of the latest cached diagnostics for `uri`.
+    pub(crate) fn diagnostics_for(&self, uri: &str) -> Vec<LspDiagnostic> {
+        let norm = normalize_uri(uri);
+        self.diagnostics
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&norm).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Waits up to `timeout` for fresh `textDocument/publishDiagnostics` notifications on all
+    /// `uris`, returning early as soon as every URI's generation advances past `before_gens`.
+    ///
+    /// Returns the list of URIs that received a fresh notification before the deadline.
+    pub(crate) fn wait_for_diagnostics(
+        &self,
+        uris: &[String],
+        before_gens: &HashMap<String, u64>,
+        timeout: Duration,
+    ) -> Vec<String> {
+        if uris.is_empty() {
+            return Vec::new();
+        }
+        let targets: Vec<String> = uris.iter().map(|u| normalize_uri(u)).collect();
+        let all_fresh = || {
+            let Ok(gens) = self.diag_generation.lock() else {
+                return false;
+            };
+            targets.iter().all(|uri| {
+                let before = before_gens.get(uri).copied().unwrap_or(0);
+                gens.get(uri).copied().unwrap_or(0) > before
+            })
+        };
+
+        let deadline = Instant::now() + timeout;
+        while !all_fresh() && Instant::now() < deadline {
+            let Ok(raw) = self.transport.recv_raw(deadline) else {
+                break;
+            };
+            let Ok(incoming) = serde_json::from_slice::<Value>(&raw) else {
+                continue;
+            };
+            if let Some(req_method) = incoming.get("method").and_then(Value::as_str) {
+                if let Some(req_id) = incoming.get("id")
+                    && !req_id.is_null()
+                {
+                    if self
+                        .handle_server_request(req_id.clone(), req_method, incoming.get("params"))
+                        .is_err()
+                    {
+                        break;
+                    }
+                } else {
+                    self.handle_notification(req_method, incoming.get("params"));
+                }
+            }
+        }
+
+        let Ok(gens) = self.diag_generation.lock() else {
+            return Vec::new();
+        };
+        targets
+            .into_iter()
+            .filter(|uri| {
+                let before = before_gens.get(uri).copied().unwrap_or(0);
+                gens.get(uri).copied().unwrap_or(0) > before
+            })
+            .collect()
+    }
+
+    /// Queries `textDocument/diagnostic` (pull diagnostics) for `uri`.
+    pub(crate) fn pull_diagnostics(
+        &self,
+        uri: &str,
+        timeout: Duration,
+    ) -> Result<Vec<LspDiagnostic>> {
+        let params = json!({
+            "textDocument": { "uri": uri },
+        });
+        let result = self.request("textDocument/diagnostic", params, timeout)?;
+        let items = result
+            .get("items")
+            .and_then(Value::as_array)
+            .map(|arr| parse_diagnostics_array(arr))
+            .unwrap_or_default();
+        let norm = normalize_uri(uri);
+        if let Ok(mut map) = self.diagnostics.lock() {
+            map.insert(norm.clone(), items.clone());
+        }
+        if let Ok(mut gens) = self.diag_generation.lock() {
+            let entry = gens.entry(norm).or_insert(0);
+            *entry = entry.saturating_add(1);
+        }
+        Ok(items)
+    }
+
     fn handle_notification(&self, method: &str, params: Option<&Value>) {
         match method {
+            "textDocument/publishDiagnostics" => {
+                let Some(params) = params else {
+                    return;
+                };
+                let Some(raw_uri) = params.get("uri").and_then(Value::as_str) else {
+                    return;
+                };
+                let items = params
+                    .get("diagnostics")
+                    .and_then(Value::as_array)
+                    .map(|arr| parse_diagnostics_array(arr))
+                    .unwrap_or_default();
+                let norm = normalize_uri(raw_uri);
+                if let Ok(mut map) = self.diagnostics.lock() {
+                    map.insert(norm.clone(), items);
+                }
+                if let Ok(mut gens) = self.diag_generation.lock() {
+                    let entry = gens.entry(norm).or_insert(0);
+                    *entry = entry.saturating_add(1);
+                }
+            }
             "experimental/serverStatus" => {
                 if let Some(quiescent) = params
                     .and_then(|p| p.get("quiescent"))
@@ -482,6 +631,44 @@ impl LspClient {
         self.transport
             .send_raw(response.to_json_string().as_bytes())
     }
+}
+
+fn normalize_uri(uri: &str) -> String {
+    if let Some(rest) = uri.strip_prefix("FILE://") {
+        format!("file://{rest}")
+    } else if let Some(rest) = uri.strip_prefix("File://") {
+        format!("file://{rest}")
+    } else {
+        uri.to_string()
+    }
+}
+
+fn parse_diagnostics_array(arr: &[Value]) -> Vec<LspDiagnostic> {
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(range) = item.get("range").and_then(parse_range) else {
+            continue;
+        };
+        let severity = item
+            .get("severity")
+            .and_then(Value::as_u64)
+            .and_then(|s| u8::try_from(s).ok())
+            .map(|s| s.clamp(1, 4))
+            .unwrap_or(1);
+        let message = item
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .replace('\n', " ");
+        out.push(LspDiagnostic {
+            line: range.start.line,
+            col: range.start.character,
+            severity,
+            message,
+        });
+    }
+    out
 }
 
 fn capability_enabled(caps: &Value, key: &str) -> bool {
@@ -765,6 +952,7 @@ mod tests {
                 references: true,
                 definition: true,
                 call_hierarchy: false,
+                diagnostic: false,
             }
         );
         assert_eq!(client.capabilities(), caps);
@@ -1240,6 +1428,58 @@ mod tests {
         assert!(client.is_indexing());
         assert!(client.wait_until_ready(Duration::from_secs(2)));
         assert!(!client.is_indexing());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn captures_publish_diagnostics_and_returns_early_on_fresh_generation() {
+        let uri = "file:///tmp/diag.rs".to_string();
+        let before = std::collections::HashMap::new();
+        let uri_c = uri.clone();
+        let (client, server) = spawn_mock(move |_r, w| {
+            send_json(
+                w,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/publishDiagnostics",
+                    "params": {
+                        "uri": uri_c,
+                        "diagnostics": [
+                            {
+                                "range": {
+                                    "start": { "line": 4, "character": 7 },
+                                    "end": { "line": 4, "character": 10 }
+                                },
+                                "severity": 1,
+                                "message": "cannot find value `foo`"
+                            },
+                            {
+                                "range": {
+                                    "start": { "line": 9, "character": 2 },
+                                    "end": { "line": 9, "character": 5 }
+                                },
+                                "severity": 2,
+                                "message": "unused variable `x`"
+                            }
+                        ]
+                    }
+                }),
+            );
+        });
+
+        let fresh = client.wait_for_diagnostics(
+            std::slice::from_ref(&uri),
+            &before,
+            Duration::from_secs(2),
+        );
+        assert_eq!(fresh, vec![uri.clone()]);
+        let diags = client.diagnostics_for(&uri);
+        assert_eq!(diags.len(), 2);
+        assert_eq!(diags[0].line, 4);
+        assert_eq!(diags[0].col, 7);
+        assert_eq!(diags[0].severity, 1);
+        assert!(diags[0].message.contains("cannot find value"));
+        assert_eq!(diags[1].severity, 2);
         server.join().unwrap();
     }
 }

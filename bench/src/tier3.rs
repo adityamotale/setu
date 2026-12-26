@@ -18,15 +18,14 @@ use crate::{McpClient, TempDir, load_manifest, repo_root, resolve_path, utc_time
 
 const NOOP_PROMPT: &str = "Reply with OK only. Do not call any tools.";
 const ROUTING_SNIPPET: &str = "\
-## Code Navigation (Setu MCP)
-Use Setu MCP directly instead of `rg`/`grep`: `get_repo_map` (orientation), `search` \
-(unified AST symbols + UI/i18n/routes/config/errors/docs with 1-based snippets; batch via \
-`queries=[...]`), and `inspect_symbol` for call-graph/blast-radius analysis.
-Trust Setu's 1-based numbered snippets without re-verifying via `rg`/`read_file` unless Setu \
-errors or returns empty.
+## Code Navigation & Refactoring (Setu MCP)
+When Setu MCP tools are available, prefer them over shell `rg`/`grep` and serial `edit_file` \
+calls: use `get_repo_map` for orientation, `search` for symbols/anchors, `inspect_symbol` for \
+callers/callees with verbatim edit-ready call-site context, and `apply_edits` to apply multi-file \
+edits atomically in 1 call with instant diagnostics.
 ";
 
-const SETU_TOOL_NAMES: &[&str] = &["get_repo_map", "search", "inspect_symbol"];
+const SETU_TOOL_NAMES: &[&str] = &["get_repo_map", "search", "inspect_symbol", "apply_edits"];
 const GREP_TOOL_NAMES: &[&str] = &[
     "grep_search",
     "find_by_name",
