@@ -359,8 +359,12 @@ impl LanguageExtractor for MakefileExtractor {
         let mut imports = Vec::new();
         let file_is_test = path_is_test(path);
 
-        for (idx, raw_line) in text.lines().enumerate() {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut idx = 0usize;
+        while idx < lines.len() {
             let line_no = idx as u32;
+            let raw_line = lines[idx];
+            idx += 1;
             // Skip recipe lines and blank/comment lines
             if raw_line.starts_with('\t') {
                 continue;
@@ -380,9 +384,30 @@ impl LanguageExtractor for MakefileExtractor {
                 continue;
             }
 
-            // Variable assignment: VAR := / VAR ?= / VAR =
+            // Variable assignment: VAR := / VAR ?= / VAR += / VAR =
             if let Some(key) = parse_makefile_var(trimmed) {
+                let mut end_line = line_no;
+                let mut continues = trimmed.ends_with('\\');
+                while continues && idx < lines.len() {
+                    let cont = lines[idx].trim_end();
+                    end_line = idx as u32;
+                    continues = cont.ends_with('\\');
+                    idx += 1;
+                }
                 push_anchor(&mut anchors, None, AnchorScope::ConfigEnv, key, line_no);
+                symbols.push(RawSymbol {
+                    name: key.to_string(),
+                    qualified_name: key.to_string(),
+                    kind: SymbolKind::Const,
+                    start_line: line_no,
+                    end_line,
+                    start_byte: 0,
+                    end_byte: 0,
+                    signature: trimmed.trim_end_matches('\\').trim().to_string(),
+                    docstring: String::new(),
+                    is_test: file_is_test,
+                    is_public: true,
+                });
                 continue;
             }
 
@@ -578,5 +603,33 @@ test:
         );
         assert!(!out.anchors.iter().any(|a| a.text.contains("gcc")));
         assert!(!out.anchors.iter().any(|a| a.text.contains("/usr/local")));
+    }
+
+    #[test]
+    fn makefile_am_tracks_multiline_var_symbol_span_without_leaking_values() {
+        let src = r#"
+LIBJQ_SRC = src/builtin.c src/bytecode.c \
+        src/jv.c src/jv_alloc.c \
+        src/util.c
+
+AM_CFLAGS = -Wall
+"#;
+        let out = MakefileExtractor
+            .extract("Makefile.am", src.as_bytes())
+            .expect("makefile.am");
+        let sym = out
+            .symbols
+            .iter()
+            .find(|s| s.name == "LIBJQ_SRC")
+            .expect("LIBJQ_SRC symbol");
+        assert_eq!(sym.kind, SymbolKind::Const);
+        assert_eq!(sym.start_line, 1);
+        assert_eq!(sym.end_line, 3);
+        assert!(
+            out.anchors
+                .iter()
+                .any(|a| a.scope == AnchorScope::ConfigEnv && a.text == "LIBJQ_SRC")
+        );
+        assert!(!out.anchors.iter().any(|a| a.text.contains("src/jv.c")));
     }
 }

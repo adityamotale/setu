@@ -294,7 +294,7 @@ mod tests {
         let sym_text = syms["result"]["content"][0]["text"].as_str().unwrap();
         assert!(sym_text.contains("src/billing.rs"));
         assert!(sym_text.contains("(struct, exact)"));
-        assert!(sym_text.contains("   1 | pub struct BillingCard {}"));
+        assert!(sym_text.contains("1|pub struct BillingCard {}"));
 
         let syms_no_code = parse_resp(handle_jsonrpc_line(
             &mut ws,
@@ -307,7 +307,7 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(sym_nc_text.contains("(struct, exact)"));
-        assert!(!sym_nc_text.contains(" | pub struct"));
+        assert!(!sym_nc_text.contains("1|pub struct"));
 
         let anc = parse_resp(handle_jsonrpc_line(
             &mut ws,
@@ -319,7 +319,7 @@ mod tests {
         let anc_text = anc["result"]["content"][0]["text"].as_str().unwrap();
         assert!(anc_text.contains("[ui_text]"));
         assert!(anc_text.contains("SummaryCard"));
-        assert!(anc_text.contains("   2 | "));
+        assert!(anc_text.contains("2|"));
 
         let auto_both = parse_resp(handle_jsonrpc_line(
             &mut ws,

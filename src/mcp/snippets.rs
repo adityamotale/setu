@@ -94,11 +94,11 @@ pub(crate) fn format_symbol_snippet(
         if i > 0 {
             out.push('\n');
         }
-        out.push_str(&format!("{line_no:>4} | {text}"));
+        out.push_str(&format!("{line_no}|{text}"));
     }
     if total_lines > lines.len() {
         let remaining = total_lines - lines.len();
-        out.push_str(&format!("\n  ... (+{remaining} more lines)"));
+        out.push_str(&format!("\n... (+{remaining} more lines)"));
     }
     Some(out)
 }
@@ -122,7 +122,7 @@ pub(crate) fn format_anchor_window(
         if i > 0 {
             out.push('\n');
         }
-        out.push_str(&format!("{line_no:>4} | {text}"));
+        out.push_str(&format!("{line_no}|{text}"));
     }
     Some(out)
 }
@@ -186,9 +186,9 @@ mod tests {
         let snip = format_symbol_snippet(&root.0, "sample.rs", 2, 29, 25).unwrap();
         let lines: Vec<&str> = snip.lines().collect();
         assert_eq!(lines.len(), 26);
-        assert_eq!(lines[0], "   3 | let x3 = 3;");
-        assert_eq!(lines[24], "  27 | let x27 = 27;");
-        assert_eq!(lines[25], "  ... (+3 more lines)");
+        assert_eq!(lines[0], "3|let x3 = 3;");
+        assert_eq!(lines[24], "27|let x27 = 27;");
+        assert_eq!(lines[25], "... (+3 more lines)");
     }
 
     #[test]
@@ -197,10 +197,10 @@ mod tests {
         fs::write(root.0.join("a.txt"), "l1\nl2\nl3\nl4\nl5\n").unwrap();
 
         let top = format_anchor_window(&root.0, "a.txt", 0, 3).unwrap();
-        assert_eq!(top, "   1 | l1\n   2 | l2\n   3 | l3\n   4 | l4");
+        assert_eq!(top, "1|l1\n2|l2\n3|l3\n4|l4");
 
         let bot = format_anchor_window(&root.0, "a.txt", 4, 3).unwrap();
-        assert_eq!(bot, "   2 | l2\n   3 | l3\n   4 | l4\n   5 | l5");
+        assert_eq!(bot, "2|l2\n3|l3\n4|l4\n5|l5");
     }
 
     #[test]

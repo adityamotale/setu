@@ -64,6 +64,7 @@ struct Tier2Args {
     out_dir: String,
     out_prefix: String,
     print_timeout: u64,
+    multi_turn: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,6 +350,7 @@ fn parse_args(args: &[String]) -> Result<Tier2Args, String> {
         out_dir: "bench/results".to_string(),
         out_prefix: "tier2_latest".to_string(),
         print_timeout: 240,
+        multi_turn: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -387,11 +389,14 @@ fn parse_args(args: &[String]) -> Result<Tier2Args, String> {
                     .parse::<u64>()
                     .map_err(|_| format!("invalid --print-timeout value: {raw}"))?;
             }
+            "--multi-turn" => {
+                out.multi_turn = true;
+            }
             "-h" | "--help" => {
                 return Err(
                     "usage: setu-bench tier2 [--harness agy|opencode] [--tasks all|<csv>] \
                      [--model <slug>] [--binary <path>] [--out-dir <dir>] \
-                     [--out-prefix <name>] [--print-timeout <secs>]"
+                     [--out-prefix <name>] [--print-timeout <secs>] [--multi-turn]"
                         .to_string(),
                 );
             }
@@ -1041,6 +1046,7 @@ fn build_harness_cmd(
     repo_path: &Path,
     model: Option<&str>,
     print_timeout: u64,
+    resume_conversation: Option<&str>,
 ) -> Command {
     if harness == "agy" {
         let mut cmd = Command::new("agy");
@@ -1054,6 +1060,11 @@ fn build_harness_cmd(
             "--print-timeout",
             &format!("{print_timeout}s"),
         ]);
+        if let Some(cid) = resume_conversation
+            && !cid.is_empty()
+        {
+            cmd.args(["--conversation", cid]);
+        }
         if let Some(m) = model {
             cmd.args(["--model", m]);
         }
@@ -1093,7 +1104,7 @@ fn run_calibration_probe(
     print_timeout: u64,
 ) -> Result<f64, String> {
     let _guard = ArmEnvGuard::enter(harness, repo_path, enable_setu, binary_path, cache_dir)?;
-    let mut cmd = build_harness_cmd(harness, NOOP_PROMPT, repo_path, model, print_timeout);
+    let mut cmd = build_harness_cmd(harness, NOOP_PROMPT, repo_path, model, print_timeout, None);
     let t0 = Instant::now();
     let _ = run_command_with_timeout(&mut cmd, Duration::from_secs(print_timeout + 30))?;
     Ok(round2(t0.elapsed().as_secs_f64()))
@@ -1153,7 +1164,7 @@ fn run_arm(
         }
     };
 
-    let mut cmd = build_harness_cmd(harness, &task.prompt, repo_path, model, print_timeout);
+    let mut cmd = build_harness_cmd(harness, &task.prompt, repo_path, model, print_timeout, None);
     let t0 = Instant::now();
     let outcome = run_command_with_timeout(&mut cmd, Duration::from_secs(print_timeout + 30));
     let raw_s = t0.elapsed().as_secs_f64();
@@ -1431,6 +1442,10 @@ pub(crate) fn run(raw_args: &[String]) -> u8 {
         })
         .collect();
 
+    if args.multi_turn {
+        return run_multi_turn(&args, &root, &binary_path, &repo_map);
+    }
+
     let tasks_path = root.join("bench/tier2_tasks.json");
     let tasks_text = match std::fs::read_to_string(&tasks_path) {
         Ok(t) => t,
@@ -1700,5 +1715,263 @@ pub(crate) fn run(raw_args: &[String]) -> u8 {
         json_path.display(),
         md_path.display()
     );
+    0
+}
+
+#[derive(Debug, Serialize)]
+struct MultiTurnStep {
+    turn: usize,
+    arm: String,
+    status: String,
+    input_tokens: u64,
+    output_tokens: u64,
+    thinking_tokens: u64,
+    cache_read_tokens: u64,
+    total_tokens: u64,
+    tool_calls_total: usize,
+    setu_calls: usize,
+    schema_reads: usize,
+    raw_duration_s: f64,
+    conversation_id: String,
+    response_preview: String,
+}
+
+#[derive(Debug, Serialize)]
+struct MultiTurnReport {
+    suite: String,
+    harness: String,
+    repo_id: String,
+    model: String,
+    binary: String,
+    timestamp_utc: String,
+    arm_a: Vec<MultiTurnStep>,
+    arm_b: Vec<MultiTurnStep>,
+}
+
+const MULTI_TURN_PROMPTS: &[&str] = &[
+    "Locate `hash_content` (relative file path, 1-based line, and signature). Be concise and do not modify files.",
+    "Now list every call site of `hash_content` in `src/workspace.rs` with enclosing function name and 1-based line number. Be concise and do not modify files.",
+    "Finally, locate `tool_definitions` (relative file path and 1-based line) and list the 3 MCP tool names it defines. Be concise and do not modify files.",
+];
+
+fn count_schema_reads(trace: &[TraceEntry]) -> usize {
+    trace
+        .iter()
+        .filter(|t| t.category == "file_read" && t.target.contains("/mcp/setu/"))
+        .count()
+}
+
+fn run_multi_turn_arm(
+    arm: &str,
+    enable_setu: bool,
+    repo_path: &Path,
+    binary_path: &Path,
+    cache_dir: &Path,
+    model: Option<&str>,
+    print_timeout: u64,
+) -> Result<Vec<MultiTurnStep>, String> {
+    let _guard = ArmEnvGuard::enter("agy", repo_path, enable_setu, binary_path, cache_dir)?;
+    let mut steps = Vec::with_capacity(MULTI_TURN_PROMPTS.len());
+    let mut conv_id: Option<String> = None;
+
+    for (idx, prompt) in MULTI_TURN_PROMPTS.iter().enumerate() {
+        let mut res = ArmResult {
+            arm: arm.to_string(),
+            task_id: format!("multiturn_{}", idx + 1),
+            repo_id: "setu".to_string(),
+            status: "ERROR".to_string(),
+            accuracy: "N/A".to_string(),
+            matched_checks: Vec::new(),
+            missing_checks: Vec::new(),
+            input_tokens: 0,
+            output_tokens: 0,
+            thinking_tokens: 0,
+            cache_read_tokens: 0,
+            total_tokens: 0,
+            num_turns: 0,
+            tool_calls_total: 0,
+            setu_calls: 0,
+            grep_or_rg_calls: 0,
+            file_read_calls: 0,
+            other_calls: 0,
+            unique_files_read: 0,
+            unique_files_list: Vec::new(),
+            init_baseline_s: 0.0,
+            raw_duration_s: 0.0,
+            net_task_s: 0.0,
+            conversation_id: String::new(),
+            builtin_tools_count: 0,
+            setu_mcp_configured: enable_setu,
+            setu_tool_seen_in_trace: false,
+            trace: Vec::new(),
+            response_preview: String::new(),
+            error: String::new(),
+        };
+
+        let mut cmd = build_harness_cmd(
+            "agy",
+            prompt,
+            repo_path,
+            model,
+            print_timeout,
+            conv_id.as_deref(),
+        );
+        let t0 = Instant::now();
+        let outcome = run_command_with_timeout(&mut cmd, Duration::from_secs(print_timeout + 30))?;
+        let raw_s = round2(t0.elapsed().as_secs_f64());
+
+        let (code, stdout, stderr) = match outcome {
+            Some(triple) => triple,
+            None => return Err(format!("multi-turn {arm} turn {} timed out", idx + 1)),
+        };
+        let response_text = parse_agy_stream(&stdout, repo_path, &mut res);
+        if code != 0 && res.status != "SUCCESS" {
+            let msg = if stderr.trim().is_empty() {
+                &stdout
+            } else {
+                &stderr
+            };
+            res.error = compact_str(msg, 300);
+        }
+        if !res.conversation_id.is_empty() {
+            conv_id = Some(res.conversation_id.clone());
+        }
+        let schema_reads = count_schema_reads(&res.trace);
+        println!(
+            "  [multi-turn {arm} t{}] status={} tok={} (in={} out={} cache={}) tools={} \
+             setu={} schema={} raw={:.2}s",
+            idx + 1,
+            res.status,
+            res.total_tokens,
+            res.input_tokens,
+            res.output_tokens,
+            res.cache_read_tokens,
+            res.tool_calls_total,
+            res.setu_calls,
+            schema_reads,
+            raw_s
+        );
+        steps.push(MultiTurnStep {
+            turn: idx + 1,
+            arm: arm.to_string(),
+            status: res.status,
+            input_tokens: res.input_tokens,
+            output_tokens: res.output_tokens,
+            thinking_tokens: res.thinking_tokens,
+            cache_read_tokens: res.cache_read_tokens,
+            total_tokens: res.total_tokens,
+            tool_calls_total: res.tool_calls_total,
+            setu_calls: res.setu_calls,
+            schema_reads,
+            raw_duration_s: raw_s,
+            conversation_id: res.conversation_id,
+            response_preview: compact_str(&response_text, 240),
+        });
+    }
+    Ok(steps)
+}
+
+fn run_multi_turn(
+    args: &Tier2Args,
+    root: &Path,
+    binary_path: &Path,
+    repo_map: &HashMap<String, PathBuf>,
+) -> u8 {
+    if args.harness != "agy" {
+        eprintln!("error: --multi-turn is currently only supported with --harness agy");
+        return 2;
+    }
+    let Some(repo_path) = repo_map.get("setu") else {
+        eprintln!("error: repo 'setu' not found in bench/repos.json");
+        return 1;
+    };
+    let cache = match TempDir::new("setu_tier2_multiturn_setu") {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: failed to create temp cache: {e}");
+            return 1;
+        }
+    };
+    println!("\n[multi-turn] Pre-warming Setu cache for setu...");
+    if let Err(e) = prewarm_setu_cache(binary_path, repo_path, cache.path()) {
+        eprintln!("error: prewarm failed: {e}");
+        return 1;
+    }
+    println!("[multi-turn] Running Arm A (3 sequential prompts, 1 session)...");
+    let arm_a = match run_multi_turn_arm(
+        "A",
+        false,
+        repo_path,
+        binary_path,
+        cache.path(),
+        args.model.as_deref(),
+        args.print_timeout,
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    println!("[multi-turn] Running Arm B (+Setu, 3 sequential prompts, 1 session)...");
+    let arm_b = match run_multi_turn_arm(
+        "B",
+        true,
+        repo_path,
+        binary_path,
+        cache.path(),
+        args.model.as_deref(),
+        args.print_timeout,
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+
+    let sum_a: u64 = arm_a.iter().map(|s| s.total_tokens).sum();
+    let sum_b: u64 = arm_b.iter().map(|s| s.total_tokens).sum();
+    println!(
+        "\n=== Multi-Turn Summary (setu, 3 turns) ===\n  Arm A total: {sum_a} tok\n  \
+         Arm B total: {sum_b} tok ({})",
+        fmt_delta(sum_a, sum_b)
+    );
+
+    let out_dir = resolve_path(root, &args.out_dir);
+    let _ = std::fs::create_dir_all(&out_dir);
+    let prefix = if args.out_prefix == "tier2_latest" {
+        "tier2_multiturn_latest"
+    } else {
+        args.out_prefix.as_str()
+    };
+    let json_path = out_dir.join(format!("{prefix}.json"));
+    let report = MultiTurnReport {
+        suite: "tier2_multiturn_warm".to_string(),
+        harness: args.harness.clone(),
+        repo_id: "setu".to_string(),
+        model: args
+            .model
+            .clone()
+            .unwrap_or_else(|| "cli-default".to_string()),
+        binary: binary_path.display().to_string(),
+        timestamp_utc: utc_timestamp(),
+        arm_a,
+        arm_b,
+    };
+    match serde_json::to_string_pretty(&report) {
+        Ok(mut text) => {
+            text.push('\n');
+            if let Err(e) = std::fs::write(&json_path, text) {
+                eprintln!("error: failed to write {}: {e}", json_path.display());
+                return 1;
+            }
+            println!("  Wrote: {}", json_path.display());
+        }
+        Err(e) => {
+            eprintln!("error: serialize failed: {e}");
+            return 1;
+        }
+    }
     0
 }

@@ -20,25 +20,26 @@ const VALID_SCOPES: &str = "ui_text|i18n|route|config_env|error_msg|docs";
 const VALID_DIRECTIONS: &str = "both|incoming|outgoing";
 const VALID_MODES: &str = "auto|symbol|anchor";
 
-const SYMBOL_SNIPPET_TOP_N: usize = 3;
-const SYMBOL_SNIPPET_MAX_LINES: usize = 15;
+const SYMBOL_SNIPPET_TOP_N: usize = 2;
+const SYMBOL_SNIPPET_MAX_LINES: usize = 12;
 const ANCHOR_SNIPPET_TOP_N: usize = 2;
 const ANCHOR_SNIPPET_RADIUS: u32 = 2;
 const ANCHOR_AUTO_MIN_SCORE: f32 = 40.0;
 const BATCH_MAX_QUERIES: usize = 8;
-const BATCH_LIMIT_CAP: usize = 5;
+const BATCH_LIMIT_CAP: usize = 4;
 const BATCH_SYMBOL_SNIPPET_TOP_N: usize = 1;
-const BATCH_SYMBOL_SNIPPET_MAX_LINES: usize = 12;
+const BATCH_SYMBOL_SNIPPET_MAX_LINES: usize = 10;
 const BATCH_ANCHOR_SNIPPET_TOP_N: usize = 1;
-const INSPECT_TARGET_MAX_LINES: usize = 15;
+const INSPECT_TARGET_MAX_LINES: usize = 12;
 const INSPECT_CALLSITE_MAX_LINES: usize = 2;
+const DEFAULT_SEARCH_LIMIT: usize = 8;
 
 /// Returns compact MCP `tools/list` schema definitions for all 3 Setu tools.
 pub(crate) fn tool_definitions() -> Value {
     json!([
         {
             "name": "get_repo_map",
-            "description": "Centrality-ranked AST map with 1-based line ranges. Use first for repo orientation.",
+            "description": "Ranked AST repo map with 1-based lines.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -50,7 +51,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "search",
-            "description": "Unified AST symbol & anchor search (UI, routes, config, errors, docs) with 1-based snippets. Pass `queries` (array) to batch multiple lookups in one call.",
+            "description": "AST symbol & anchor search (UI, routes, config, errors, docs) with 1-based snippets. Batch via `queries=[...]`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -61,14 +62,14 @@ pub(crate) fn tool_definitions() -> Value {
                     "scope": { "type": "string", "description": VALID_SCOPES },
                     "path_prefix": { "type": "string" },
                     "include_tests": { "type": "boolean", "default": true },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 8 },
                     "include_code": { "type": "boolean", "default": true }
                 }
             }
         },
         {
             "name": "inspect_symbol",
-            "description": "Use ONLY for caller/callee/reference call-graph or refactor blast-radius analysis (not for ordinary symbol or text lookups). Returns 1-based lines and call-site snippets.",
+            "description": "ONLY for caller/callee call-graph or blast-radius (not plain lookups). Returns 1-based call-site snippets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -398,7 +399,7 @@ fn format_neighbor_with_code(
         let mut emitted = 0usize;
         for &line_idx in n.call_lines.iter().take(INSPECT_CALLSITE_MAX_LINES) {
             if let Some(src) = read_single_line(root, call_site_file, line_idx) {
-                out.push_str(&format!("\n    L{} | {src}", line_idx.saturating_add(1)));
+                out.push_str(&format!("\n  {}|{src}", line_idx.saturating_add(1)));
                 emitted += 1;
             }
         }
@@ -408,10 +409,7 @@ fn format_neighbor_with_code(
     }
 
     if let Some(def_src) = read_single_line(root, &n.file_path, n.start_line) {
-        out.push_str(&format!(
-            "\n    L{} | {def_src}",
-            n.start_line.saturating_add(1)
-        ));
+        out.push_str(&format!("\n  {}|{def_src}", n.start_line.saturating_add(1)));
     }
     out
 }
@@ -887,7 +885,7 @@ fn handle_search(workspace: &WorkspaceIndex, args: &Value) -> Value {
         Ok(v) => v,
         Err(msg) => return tool_err(msg),
     };
-    let limit = match optional_usize(args, "limit", 10) {
+    let limit = match optional_usize(args, "limit", DEFAULT_SEARCH_LIMIT) {
         Ok(v) => v.clamp(1, 50),
         Err(msg) => return tool_err(msg),
     };
@@ -959,8 +957,8 @@ mod tests {
         assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
         let compact = serde_json::to_string(&defs).unwrap();
         assert!(
-            compact.len() < 1_850,
-            "tools/list exceeded 1850B budget: {} bytes",
+            compact.len() < 1_700,
+            "tools/list exceeded 1700B budget: {} bytes",
             compact.len()
         );
     }
@@ -1192,11 +1190,11 @@ mod tests {
 
         let formatted = format_inspect_result(&res, GraphDirection::Both, &dir, true);
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(formatted.contains("   1 | fn line_1() {}"));
-        assert!(formatted.contains("  ... (+5 more lines)"));
-        assert!(formatted.contains("    L2 | target();"));
-        assert!(formatted.contains("    L3 | let x = target();"));
-        assert!(formatted.contains("    L1 | fn helper() {"));
+        assert!(formatted.contains("1|fn line_1() {}"));
+        assert!(formatted.contains("... (+8 more lines)"));
+        assert!(formatted.contains("  2|target();"));
+        assert!(formatted.contains("  3|let x = target();"));
+        assert!(formatted.contains("  1|fn helper() {"));
     }
 
     #[test]

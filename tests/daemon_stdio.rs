@@ -124,7 +124,7 @@ fn binary_stdio_shim_end_to_end() {
     assert_eq!(call["id"], 3);
     let call_text = call["result"]["content"][0]["text"].as_str().unwrap();
     assert!(call_text.contains("BillingEngine"));
-    assert!(call_text.contains("   1 | pub struct BillingEngine {}"));
+    assert!(call_text.contains("1|pub struct BillingEngine {}"));
 
     assert_eq!(inspect_missing["id"], 4);
     assert_eq!(inspect_missing["result"]["isError"], true);

@@ -71,9 +71,18 @@ impl LanguageExtractor for CppExtractor {
 struct WalkCtx<'a> {
     source: &'a [u8],
     file_is_test: bool,
+    is_header: bool,
     symbols: &'a mut Vec<RawSymbol>,
     anchors: &'a mut Vec<RawAnchor>,
     imports: &'a mut Vec<String>,
+}
+
+fn is_header_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".h")
+        || lower.ends_with(".hpp")
+        || lower.ends_with(".hh")
+        || lower.ends_with(".hxx")
 }
 
 fn extract_with_language(
@@ -102,6 +111,7 @@ fn extract_with_language(
     let mut ctx = WalkCtx {
         source,
         file_is_test: path_is_test(path),
+        is_header: is_header_path(path),
         symbols: &mut symbols,
         anchors: &mut anchors,
         imports: &mut imports,
@@ -241,6 +251,35 @@ fn walk_node(node: Node<'_>, scope: Option<&str>, in_type_body: bool, ctx: &mut 
                     true,
                     ctx.file_is_test,
                 ));
+            }
+        }
+        "declaration" => {
+            if ctx.is_header
+                && let Some(decl) = node.child_by_field_name("declarator")
+            {
+                let (name, is_qualified) = extract_fn_name(decl, source);
+                if !name.is_empty() {
+                    let short = name.rsplit("::").next().unwrap_or(&name);
+                    let qualified = if is_qualified {
+                        name.clone()
+                    } else {
+                        qualify(scope, short)
+                    };
+                    let sym_kind = if is_qualified || in_type_body {
+                        SymbolKind::Method
+                    } else {
+                        SymbolKind::Function
+                    };
+                    ctx.symbols.push(build_symbol(
+                        node,
+                        source,
+                        short,
+                        qualified,
+                        sym_kind,
+                        true,
+                        ctx.file_is_test,
+                    ));
+                }
             }
         }
         "function_definition" => {
@@ -615,5 +654,24 @@ jv jv_dump_string(jv x, int flags) {
                 && a.text == "Equality check too deep"
                 && a.owner == RawAnchorOwner::SymbolIndex(dump_idx)
         }));
+    }
+
+    #[test]
+    fn extracts_c_header_function_declarations_only_in_headers() {
+        let hdr = r#"
+jv jv_invalid(void);
+jv jv_invalid_with_msg(jv);
+"#;
+        let out_h = CExtractor
+            .extract("src/jv.h", hdr.as_bytes())
+            .expect("header extract");
+        assert!(out_h.symbols.iter().any(|s| {
+            s.name == "jv_invalid_with_msg" && s.kind == SymbolKind::Function && s.start_line == 2
+        }));
+
+        let out_c = CExtractor
+            .extract("src/jv.c", hdr.as_bytes())
+            .expect("c extract");
+        assert!(out_c.symbols.is_empty());
     }
 }
