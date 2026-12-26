@@ -20,10 +20,16 @@ const VALID_SCOPES: &str = "ui_text|i18n|route|config_env|error_msg|docs";
 const VALID_DIRECTIONS: &str = "both|incoming|outgoing";
 const VALID_MODES: &str = "auto|symbol|anchor";
 
-const SYMBOL_SNIPPET_TOP_N: usize = 2;
-const SYMBOL_SNIPPET_MAX_LINES: usize = 25;
-const ANCHOR_SNIPPET_TOP_N: usize = 3;
-const ANCHOR_SNIPPET_RADIUS: u32 = 3;
+const SYMBOL_SNIPPET_TOP_N: usize = 3;
+const SYMBOL_SNIPPET_MAX_LINES: usize = 15;
+const ANCHOR_SNIPPET_TOP_N: usize = 2;
+const ANCHOR_SNIPPET_RADIUS: u32 = 2;
+const ANCHOR_AUTO_MIN_SCORE: f32 = 40.0;
+const BATCH_MAX_QUERIES: usize = 8;
+const BATCH_LIMIT_CAP: usize = 5;
+const BATCH_SYMBOL_SNIPPET_TOP_N: usize = 1;
+const BATCH_SYMBOL_SNIPPET_MAX_LINES: usize = 12;
+const BATCH_ANCHOR_SNIPPET_TOP_N: usize = 1;
 const INSPECT_TARGET_MAX_LINES: usize = 15;
 const INSPECT_CALLSITE_MAX_LINES: usize = 2;
 
@@ -44,11 +50,12 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "search",
-            "description": "Unified AST symbol & anchor search (symbols + UI text, routes, config/env, errors, docs) with 1-based lines and bounded inline source.",
+            "description": "Unified AST symbol & anchor search (UI, routes, config, errors, docs) with 1-based snippets. Pass `queries` (array) to batch multiple lookups in one call.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
+                    "queries": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 8 },
                     "mode": { "type": "string", "enum": ["auto", "symbol", "anchor"], "default": "auto" },
                     "kind": { "type": "string", "description": VALID_KINDS },
                     "scope": { "type": "string", "description": VALID_SCOPES },
@@ -56,8 +63,7 @@ pub(crate) fn tool_definitions() -> Value {
                     "include_tests": { "type": "boolean", "default": true },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 },
                     "include_code": { "type": "boolean", "default": true }
-                },
-                "required": ["query"]
+                }
             }
         },
         {
@@ -212,11 +218,48 @@ fn optional_bool(args: &Value, key: &str, default: bool) -> Result<bool, String>
     }
 }
 
-fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
-    match args.get(key) {
-        Some(Value::String(s)) => Ok(s.as_str()),
-        Some(_) => Err(format!("parameter '{key}' must be a string")),
-        None => Err(format!("missing required parameter '{key}'")),
+fn parse_search_queries(args: &Value) -> Result<Vec<&str>, String> {
+    if let Some(val) = args.get("queries")
+        && !val.is_null()
+    {
+        let arr = val
+            .as_array()
+            .ok_or_else(|| "parameter 'queries' must be an array of strings".to_string())?;
+        if arr.is_empty() {
+            return Err("parameter 'queries' must contain 1 to 8 non-empty strings".to_string());
+        }
+        if arr.len() > BATCH_MAX_QUERIES {
+            return Err(format!(
+                "parameter 'queries' exceeds maximum of {BATCH_MAX_QUERIES} items"
+            ));
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let raw = item
+                .as_str()
+                .ok_or_else(|| "parameter 'queries' items must be strings".to_string())?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err("parameter 'queries' items must be non-empty strings".to_string());
+            }
+            out.push(trimmed);
+        }
+        return Ok(out);
+    }
+
+    match args.get("query") {
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Err("parameter 'query' must be non-empty".to_string())
+            } else {
+                Ok(vec![trimmed])
+            }
+        }
+        Some(Value::Null) | None => {
+            Err("invalid input: provide non-empty 'query' or 'queries' (1..=8)".to_string())
+        }
+        Some(_) => Err("parameter 'query' must be a string".to_string()),
     }
 }
 
@@ -539,7 +582,37 @@ fn handle_get_repo_map(workspace: &WorkspaceIndex, args: &Value) -> Value {
     }
 }
 
-fn format_symbol_hits(root: &Path, hits: &[SymbolHit], include_code: bool) -> String {
+fn query_looks_like_anchor(query: &str) -> bool {
+    let trimmed = query.trim();
+    trimmed.starts_with('/')
+        || trimmed.contains(char::is_whitespace)
+        || trimmed.contains(['"', '\''])
+        || (trimmed.contains('.') && !trimmed.contains("::"))
+}
+
+fn should_run_anchors_in_auto(query: &str, sym_hits: &[SymbolHit]) -> bool {
+    if query_looks_like_anchor(query) {
+        return true;
+    }
+    !sym_hits
+        .iter()
+        .any(|h| matches!(h.match_tier, MatchTier::Exact | MatchTier::Prefix))
+}
+
+struct SearchRenderOpts {
+    limit: usize,
+    sym_snippet_top_n: usize,
+    sym_snippet_max_lines: usize,
+    anc_snippet_top_n: usize,
+}
+
+fn format_symbol_hits(
+    root: &Path,
+    hits: &[SymbolHit],
+    include_code: bool,
+    snippet_top_n: usize,
+    snippet_max_lines: usize,
+) -> String {
     let mut out = String::with_capacity(hits.len() * 128);
     for (i, h) in hits.iter().enumerate() {
         if i > 0 {
@@ -576,13 +649,13 @@ fn format_symbol_hits(root: &Path, hits: &[SymbolHit], include_code: bool) -> St
             ));
         }
         if include_code
-            && i < SYMBOL_SNIPPET_TOP_N
+            && i < snippet_top_n
             && let Some(snip) = format_symbol_snippet(
                 root,
                 &h.file_path,
                 h.start_line,
                 h.end_line,
-                SYMBOL_SNIPPET_MAX_LINES,
+                snippet_max_lines,
             )
         {
             out.push('\n');
@@ -592,7 +665,13 @@ fn format_symbol_hits(root: &Path, hits: &[SymbolHit], include_code: bool) -> St
     out
 }
 
-fn format_anchor_hits(root: &Path, hits: &[AnchorHit], include_code: bool) -> String {
+fn format_anchor_hits(
+    root: &Path,
+    hits: &[AnchorHit],
+    include_code: bool,
+    snippet_top_n: usize,
+    force_snippets: bool,
+) -> String {
     let mut out = String::with_capacity(hits.len() * 128);
     for (i, h) in hits.iter().enumerate() {
         if i > 0 {
@@ -620,8 +699,10 @@ fn format_anchor_hits(root: &Path, hits: &[AnchorHit], include_code: bool) -> St
             owner,
             text.trim()
         ));
+        let score_ok = force_snippets || h.score >= ANCHOR_AUTO_MIN_SCORE;
         if include_code
-            && i < ANCHOR_SNIPPET_TOP_N
+            && i < snippet_top_n
+            && score_ok
             && let Some(window) =
                 format_anchor_window(root, &h.file_path, h.line, ANCHOR_SNIPPET_RADIUS)
         {
@@ -632,8 +713,145 @@ fn format_anchor_hits(root: &Path, hits: &[AnchorHit], include_code: bool) -> St
     out
 }
 
+#[allow(clippy::too_many_arguments)]
+fn execute_single_search(
+    workspace: &WorkspaceIndex,
+    query: &str,
+    mode: SearchMode,
+    kind: Option<SymbolKind>,
+    scope: Option<AnchorScope>,
+    path_prefix: Option<&str>,
+    include_tests: bool,
+    include_code: bool,
+    opts: &SearchRenderOpts,
+) -> Result<String, String> {
+    let (explicit_symbols, explicit_anchors, smart_auto) = match mode {
+        SearchMode::Symbol => (true, false, false),
+        SearchMode::Anchor => (false, true, false),
+        SearchMode::Auto => match (kind.is_some(), scope.is_some()) {
+            (true, false) => (true, false, false),
+            (false, true) => (false, true, false),
+            (false, false) => (true, false, true),
+            (true, true) => (true, true, false),
+        },
+    };
+
+    let root = workspace.repo_root();
+    let sym_hits = if explicit_symbols {
+        workspace
+            .search_symbols(&SymbolSearchQuery {
+                query,
+                limit: opts.limit,
+                kind,
+                language: None,
+                path_prefix,
+                include_tests,
+            })
+            .map_err(|err| err.to_string())?
+    } else {
+        Vec::new()
+    };
+
+    let run_anchors = if smart_auto {
+        should_run_anchors_in_auto(query, &sym_hits)
+    } else {
+        explicit_anchors
+    };
+
+    let anc_limit = if explicit_symbols {
+        opts.limit.min(5)
+    } else {
+        opts.limit
+    };
+    let mut anc_hits = if run_anchors {
+        workspace
+            .search_anchored(&AnchorSearchQuery {
+                query,
+                limit: anc_limit,
+                scope,
+                path_prefix,
+                include_tests,
+            })
+            .map_err(|err| err.to_string())?
+    } else {
+        Vec::new()
+    };
+
+    if explicit_symbols && run_anchors && mode == SearchMode::Auto {
+        anc_hits.retain(|h| h.score >= ANCHOR_AUTO_MIN_SCORE);
+    }
+
+    let force_anchor_snippets = mode == SearchMode::Anchor;
+
+    if explicit_symbols && !run_anchors {
+        if sym_hits.is_empty() {
+            return Ok("no symbols matched".to_string());
+        }
+        return Ok(format_symbol_hits(
+            root,
+            &sym_hits,
+            include_code,
+            opts.sym_snippet_top_n,
+            opts.sym_snippet_max_lines,
+        ));
+    }
+
+    if run_anchors && !explicit_symbols {
+        if anc_hits.is_empty() {
+            return Ok("no anchors matched".to_string());
+        }
+        return Ok(format_anchor_hits(
+            root,
+            &anc_hits,
+            include_code,
+            opts.anc_snippet_top_n,
+            force_anchor_snippets,
+        ));
+    }
+
+    if sym_hits.is_empty() && anc_hits.is_empty() {
+        return Ok("no matches".to_string());
+    }
+
+    let mut sections = Vec::with_capacity(2);
+    if !sym_hits.is_empty() {
+        if anc_hits.is_empty() {
+            return Ok(format_symbol_hits(
+                root,
+                &sym_hits,
+                include_code,
+                opts.sym_snippet_top_n,
+                opts.sym_snippet_max_lines,
+            ));
+        }
+        sections.push(format!(
+            "Symbols:\n{}",
+            format_symbol_hits(
+                root,
+                &sym_hits,
+                include_code,
+                opts.sym_snippet_top_n,
+                opts.sym_snippet_max_lines,
+            )
+        ));
+    }
+    if !anc_hits.is_empty() {
+        sections.push(format!(
+            "Anchors:\n{}",
+            format_anchor_hits(
+                root,
+                &anc_hits,
+                include_code,
+                opts.anc_snippet_top_n,
+                force_anchor_snippets,
+            )
+        ));
+    }
+    Ok(sections.join("\n\n"))
+}
+
 fn handle_search(workspace: &WorkspaceIndex, args: &Value) -> Value {
-    let query = match required_str(args, "query") {
+    let queries = match parse_search_queries(args) {
         Ok(v) => v,
         Err(msg) => return tool_err(msg),
     };
@@ -678,81 +896,53 @@ fn handle_search(workspace: &WorkspaceIndex, args: &Value) -> Value {
         Err(msg) => return tool_err(msg),
     };
 
-    let (run_symbols, run_anchors) = match mode {
-        SearchMode::Symbol => (true, false),
-        SearchMode::Anchor => (false, true),
-        SearchMode::Auto => match (kind.is_some(), scope.is_some()) {
-            (true, false) => (true, false),
-            (false, true) => (false, true),
-            _ => (true, true),
-        },
-    };
-
-    let root = workspace.repo_root();
-    let sym_hits = if run_symbols {
-        match workspace.search_symbols(&SymbolSearchQuery {
-            query,
+    if queries.len() == 1 {
+        let opts = SearchRenderOpts {
             limit,
+            sym_snippet_top_n: SYMBOL_SNIPPET_TOP_N,
+            sym_snippet_max_lines: SYMBOL_SNIPPET_MAX_LINES,
+            anc_snippet_top_n: ANCHOR_SNIPPET_TOP_N,
+        };
+        return match execute_single_search(
+            workspace,
+            queries[0],
+            mode,
             kind,
-            language: None,
-            path_prefix,
-            include_tests,
-        }) {
-            Ok(h) => h,
-            Err(err) => return tool_err(err.to_string()),
-        }
-    } else {
-        Vec::new()
-    };
-
-    let anc_limit = if run_symbols { limit.min(5) } else { limit };
-    let anc_hits = if run_anchors {
-        match workspace.search_anchored(&AnchorSearchQuery {
-            query,
-            limit: anc_limit,
             scope,
             path_prefix,
             include_tests,
-        }) {
-            Ok(h) => h,
-            Err(err) => return tool_err(err.to_string()),
-        }
-    } else {
-        Vec::new()
+            include_code,
+            &opts,
+        ) {
+            Ok(text) => tool_ok(text),
+            Err(err) => tool_err(err),
+        };
+    }
+
+    let opts = SearchRenderOpts {
+        limit: limit.min(BATCH_LIMIT_CAP),
+        sym_snippet_top_n: BATCH_SYMBOL_SNIPPET_TOP_N,
+        sym_snippet_max_lines: BATCH_SYMBOL_SNIPPET_MAX_LINES,
+        anc_snippet_top_n: BATCH_ANCHOR_SNIPPET_TOP_N,
     };
-
-    if run_symbols && !run_anchors {
-        if sym_hits.is_empty() {
-            return tool_ok("no symbols matched".to_string());
+    let mut blocks = Vec::with_capacity(queries.len());
+    for q in queries {
+        match execute_single_search(
+            workspace,
+            q,
+            mode,
+            kind,
+            scope,
+            path_prefix,
+            include_tests,
+            include_code,
+            &opts,
+        ) {
+            Ok(text) => blocks.push(format!("== {q} ==\n{text}")),
+            Err(err) => return tool_err(err),
         }
-        return tool_ok(format_symbol_hits(root, &sym_hits, include_code));
     }
-
-    if run_anchors && !run_symbols {
-        if anc_hits.is_empty() {
-            return tool_ok("no anchors matched".to_string());
-        }
-        return tool_ok(format_anchor_hits(root, &anc_hits, include_code));
-    }
-
-    if sym_hits.is_empty() && anc_hits.is_empty() {
-        return tool_ok("no matches".to_string());
-    }
-
-    let mut sections = Vec::with_capacity(2);
-    if !sym_hits.is_empty() {
-        sections.push(format!(
-            "Symbols:\n{}",
-            format_symbol_hits(root, &sym_hits, include_code)
-        ));
-    }
-    if !anc_hits.is_empty() {
-        sections.push(format!(
-            "Anchors:\n{}",
-            format_anchor_hits(root, &anc_hits, include_code)
-        ));
-    }
-    tool_ok(sections.join("\n\n"))
+    tool_ok(blocks.join("\n\n"))
 }
 
 #[cfg(test)]
@@ -769,8 +959,8 @@ mod tests {
         assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
         let compact = serde_json::to_string(&defs).unwrap();
         assert!(
-            compact.len() < 1_800,
-            "tools/list exceeded 1800B budget: {} bytes",
+            compact.len() < 1_850,
+            "tools/list exceeded 1850B budget: {} bytes",
             compact.len()
         );
     }
@@ -1007,5 +1197,65 @@ mod tests {
         assert!(formatted.contains("    L2 | target();"));
         assert!(formatted.contains("    L3 | let x = target();"));
         assert!(formatted.contains("    L1 | fn helper() {"));
+    }
+
+    #[test]
+    fn query_looks_like_anchor_classifies_queries() {
+        assert!(!query_looks_like_anchor("max_count"));
+        assert!(!query_looks_like_anchor("std::io::Read"));
+        assert!(query_looks_like_anchor("/api/v1/users"));
+        assert!(query_looks_like_anchor("connection refused"));
+        assert!(query_looks_like_anchor("\"timeout\""));
+        assert!(query_looks_like_anchor("rustfmt.toml"));
+    }
+
+    #[test]
+    fn should_run_anchors_in_auto_respects_exact_and_prefix_hits() {
+        let hit = |tier| SymbolHit {
+            symbol_id: SymbolId(1),
+            name: "foo".to_string(),
+            qualified_name: "m::foo".to_string(),
+            kind: SymbolKind::Function,
+            file_path: "src/lib.rs".to_string(),
+            start_line: 0,
+            end_line: 1,
+            signature: "fn foo()".to_string(),
+            is_test: false,
+            score: 100.0,
+            match_tier: tier,
+        };
+        assert!(!should_run_anchors_in_auto("foo", &[hit(MatchTier::Exact)]));
+        assert!(!should_run_anchors_in_auto(
+            "foo",
+            &[hit(MatchTier::Prefix)]
+        ));
+        assert!(should_run_anchors_in_auto(
+            "foo",
+            &[hit(MatchTier::FullText)]
+        ));
+        assert!(should_run_anchors_in_auto("foo", &[]));
+        assert!(should_run_anchors_in_auto(
+            "foo bar",
+            &[hit(MatchTier::Exact)]
+        ));
+    }
+
+    #[test]
+    fn parse_search_queries_validates_single_batch_and_errors() {
+        assert_eq!(
+            parse_search_queries(&json!({ "query": "foo" })).unwrap(),
+            vec!["foo"]
+        );
+        assert_eq!(
+            parse_search_queries(&json!({ "queries": ["a", " b "] })).unwrap(),
+            vec!["a", "b"]
+        );
+        assert!(parse_search_queries(&json!({})).is_err());
+        assert!(parse_search_queries(&json!({ "query": "   " })).is_err());
+        assert!(parse_search_queries(&json!({ "queries": [] })).is_err());
+        assert!(parse_search_queries(&json!({ "queries": ["ok", ""] })).is_err());
+        assert!(parse_search_queries(&json!({ "queries": "not-array" })).is_err());
+        let too_many: Vec<String> = (0..9).map(|i| format!("q{i}")).collect();
+        assert!(parse_search_queries(&json!({ "queries": too_many })).is_err());
     }
 }

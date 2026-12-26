@@ -5,8 +5,10 @@
 //! and late responses with mismatched IDs, and preserves raw `CallHierarchyItem` JSON so
 //! server-specific `data` fields round-trip intact into `incomingCalls`/`outgoingCalls`.
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -57,11 +59,17 @@ pub(crate) struct LspOutgoingCall {
     pub(crate) from_ranges: Vec<LspRange>,
 }
 
+const SERVER_STATUS_UNKNOWN: u8 = 0;
+const SERVER_STATUS_BUSY: u8 = 1;
+const SERVER_STATUS_QUIESCENT: u8 = 2;
+
 /// Synchronous, deadline-bounded LSP JSON-RPC 2.0 client over `LspTransport`.
 pub(crate) struct LspClient {
     transport: LspTransport,
     next_id: AtomicU64,
     capabilities: LspCapabilities,
+    server_status: AtomicU8,
+    active_progress: Mutex<HashSet<String>>,
 }
 
 impl LspClient {
@@ -77,7 +85,57 @@ impl LspClient {
             transport,
             next_id: AtomicU64::new(1),
             capabilities: LspCapabilities::default(),
+            server_status: AtomicU8::new(SERVER_STATUS_UNKNOWN),
+            active_progress: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Returns `true` when the server has signaled active indexing or non-quiescent status.
+    pub(crate) fn is_indexing(&self) -> bool {
+        if self.server_status.load(Ordering::Relaxed) == SERVER_STATUS_BUSY {
+            return true;
+        }
+        self.active_progress
+            .lock()
+            .map(|set| !set.is_empty())
+            .unwrap_or(false)
+    }
+
+    /// Waits for an actively indexing server to become quiescent/idle up to `timeout`.
+    ///
+    /// Returns `true` when the server became ready (or was not indexing), `false` if `timeout`
+    /// elapsed while still indexing or if the transport errored before becoming ready.
+    pub(crate) fn wait_until_ready(&self, timeout: Duration) -> bool {
+        if !self.is_indexing() {
+            return true;
+        }
+        let deadline = Instant::now() + timeout;
+        while self.is_indexing() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            let Ok(raw) = self.transport.recv_raw(deadline) else {
+                return false;
+            };
+            let Ok(incoming) = serde_json::from_slice::<Value>(&raw) else {
+                continue;
+            };
+            if let Some(req_method) = incoming.get("method").and_then(Value::as_str) {
+                if let Some(req_id) = incoming.get("id")
+                    && !req_id.is_null()
+                {
+                    if self
+                        .handle_server_request(req_id.clone(), req_method, incoming.get("params"))
+                        .is_err()
+                    {
+                        return false;
+                    }
+                } else {
+                    self.handle_notification(req_method, incoming.get("params"));
+                }
+            }
+        }
+        true
     }
 
     /// Returns the capabilities negotiated during `initialize`.
@@ -130,6 +188,8 @@ impl LspClient {
                     && !req_id.is_null()
                 {
                     self.handle_server_request(req_id.clone(), req_method, incoming.get("params"))?;
+                } else {
+                    self.handle_notification(req_method, incoming.get("params"));
                 }
                 continue;
             }
@@ -178,7 +238,10 @@ impl LspClient {
                     "callHierarchy": {},
                 },
                 "window": {
-                    "workDoneProgress": false,
+                    "workDoneProgress": true,
+                },
+                "experimental": {
+                    "serverStatusNotification": true,
                 },
             },
         });
@@ -356,6 +419,50 @@ impl LspClient {
         let _ = self.notify("exit", Value::Null);
         self.transport.terminate();
         Ok(())
+    }
+
+    fn handle_notification(&self, method: &str, params: Option<&Value>) {
+        match method {
+            "experimental/serverStatus" => {
+                if let Some(quiescent) = params
+                    .and_then(|p| p.get("quiescent"))
+                    .and_then(Value::as_bool)
+                {
+                    let next = if quiescent {
+                        SERVER_STATUS_QUIESCENT
+                    } else {
+                        SERVER_STATUS_BUSY
+                    };
+                    self.server_status.store(next, Ordering::Relaxed);
+                }
+            }
+            "$/progress" => {
+                let Some(params) = params else {
+                    return;
+                };
+                let token = match params.get("token") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Number(n)) => n.to_string(),
+                    _ => return,
+                };
+                let kind = params
+                    .get("value")
+                    .and_then(|v| v.get("kind"))
+                    .and_then(Value::as_str);
+                if let Ok(mut set) = self.active_progress.lock() {
+                    match kind {
+                        Some("begin") => {
+                            set.insert(token);
+                        }
+                        Some("end") => {
+                            set.remove(&token);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn handle_server_request(&self, id: Value, method: &str, params: Option<&Value>) -> Result<()> {
@@ -1077,6 +1184,62 @@ mod tests {
             assert!(ex.get("id").is_none());
         });
         client.shutdown(Duration::from_secs(2)).unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tracks_server_status_and_progress_and_waits_until_ready() {
+        let (client, server) = spawn_mock(|r, w| {
+            let req = recv_json(r);
+            send_json(
+                w,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "experimental/serverStatus",
+                    "params": { "health": "ok", "quiescent": false }
+                }),
+            );
+            send_json(
+                w,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "$/progress",
+                    "params": { "token": "idx", "value": { "kind": "begin", "title": "Indexing" } }
+                }),
+            );
+            send_json(
+                w,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "result": []
+                }),
+            );
+            send_json(
+                w,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "$/progress",
+                    "params": { "token": "idx", "value": { "kind": "end" } }
+                }),
+            );
+            send_json(
+                w,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "experimental/serverStatus",
+                    "params": { "health": "ok", "quiescent": true }
+                }),
+            );
+        });
+
+        let locs = client
+            .references("file:///tmp/a.rs", pos(0, 0), false, Duration::from_secs(2))
+            .unwrap();
+        assert!(locs.is_empty());
+        assert!(client.is_indexing());
+        assert!(client.wait_until_ready(Duration::from_secs(2)));
+        assert!(!client.is_indexing());
         server.join().unwrap();
     }
 }

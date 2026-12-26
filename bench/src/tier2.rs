@@ -20,10 +20,10 @@ const NOOP_PROMPT: &str = "Reply with OK only. Do not call any tools.";
 const ROUTING_SNIPPET: &str = "\
 ## Code Navigation (Setu MCP)
 Use Setu MCP directly instead of `rg`/`grep`: `get_repo_map` (orientation), `search` \
-(unified AST symbols + UI/i18n/routes/config/errors/docs with inline 1-based snippets), \
-and `inspect_symbol` ONLY for caller/callee/reference call-graph or refactor blast-radius analysis.
-Trust Setu's 1-based numbered snippets and compiler-accurate results without re-verifying via \
-`rg`/`read_file` unless Setu errors or returns empty.
+(unified AST symbols + UI/i18n/routes/config/errors/docs with 1-based snippets; batch via \
+`queries=[...]`), and `inspect_symbol` for call-graph/blast-radius analysis.
+Trust Setu's 1-based numbered snippets without re-verifying via `rg`/`read_file` unless Setu \
+errors or returns empty.
 ";
 
 const SETU_TOOL_NAMES: &[&str] = &["get_repo_map", "search", "inspect_symbol"];

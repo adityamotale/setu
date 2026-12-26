@@ -56,6 +56,12 @@ pub(crate) trait LspQueryClient {
         file_path: &Path,
         item: &LspCallHierarchyItem,
     ) -> Result<Vec<LspOutgoingCall>>;
+    fn is_indexing(&self, _lang: Language, _file_path: &Path) -> bool {
+        false
+    }
+    fn wait_until_ready(&mut self, _lang: Language, _file_path: &Path) -> bool {
+        true
+    }
 }
 
 impl LspQueryClient for LspPool {
@@ -98,6 +104,14 @@ impl LspQueryClient for LspPool {
         item: &LspCallHierarchyItem,
     ) -> Result<Vec<LspOutgoingCall>> {
         LspPool::outgoing_calls(self, lang, file_path, item)
+    }
+
+    fn is_indexing(&self, lang: Language, file_path: &Path) -> bool {
+        LspPool::is_indexing(self, lang, file_path)
+    }
+
+    fn wait_until_ready(&mut self, lang: Language, file_path: &Path) -> bool {
+        LspPool::wait_until_ready(self, lang, file_path)
     }
 }
 
@@ -251,135 +265,176 @@ impl GraphEngine {
             })?;
 
             let caps = lsp.capabilities(target_file.language, &abs_target_path)?;
-            let call_item = if caps.call_hierarchy {
-                lsp.prepare_call_hierarchy(target_file.language, &abs_target_path, pos)?
-                    .into_iter()
-                    .next()
-            } else {
-                None
-            };
-
             let mut file_sym_cache: HashMap<String, Option<Vec<Symbol>>> = HashMap::new();
+            let mut retried_after_index = false;
 
-            if need_in {
+            loop {
+                let call_item = if caps.call_hierarchy {
+                    lsp.prepare_call_hierarchy(target_file.language, &abs_target_path, pos)?
+                        .into_iter()
+                        .next()
+                } else {
+                    None
+                };
+
+                let mut found_in = 0usize;
+                let mut found_out = 0usize;
                 let mut discovered_in: HashMap<SymbolId, EdgeKind> = HashMap::new();
-                self.call_sites.retain(|(_, to), _| *to != target.id);
-
-                if caps.call_hierarchy
-                    && let Some(ref item) = call_item
-                {
-                    let calls = lsp.incoming_calls(target_file.language, &abs_target_path, item)?;
-                    for call in calls {
-                        if let Some(caller_id) = map_location_to_symbol_id(
-                            &self.repo_root,
-                            store,
-                            &mut file_sym_cache,
-                            &call.from.uri,
-                            call.from.selection_range.start.line,
-                        )? && caller_id != target.id
-                        {
-                            insert_preferred_edge(&mut discovered_in, caller_id, EdgeKind::Calls);
-                            for range in &call.from_ranges {
-                                record_call_line(
-                                    &mut self.call_sites,
-                                    caller_id,
-                                    target.id,
-                                    range.start.line,
-                                );
-                            }
-                        }
-                    }
-                }
-
-                if caps.references {
-                    let refs =
-                        lsp.references(target_file.language, &abs_target_path, pos, false)?;
-                    for loc in refs {
-                        if let Some(referrer_id) = map_location_to_symbol_id(
-                            &self.repo_root,
-                            store,
-                            &mut file_sym_cache,
-                            &loc.uri,
-                            loc.range.start.line,
-                        )? && referrer_id != target.id
-                        {
-                            insert_preferred_edge(
-                                &mut discovered_in,
-                                referrer_id,
-                                EdgeKind::References,
-                            );
-                            record_call_line(
-                                &mut self.call_sites,
-                                referrer_id,
-                                target.id,
-                                loc.range.start.line,
-                            );
-                        }
-                    }
-                }
-
-                for (caller_id, kind) in discovered_in {
-                    let mut existing = store.get_outgoing_edges(caller_id)?;
-                    upsert_edge(&mut existing, caller_id, target.id, kind);
-                    store.put_edges(caller_id, &existing)?;
-                }
-                self.resolved_incoming.insert(target.id);
-            }
-
-            if need_out {
                 let mut discovered_out: HashMap<SymbolId, EdgeKind> = HashMap::new();
                 let mut queried_calls = false;
 
-                if caps.call_hierarchy {
-                    if let Some(ref item) = call_item {
-                        queried_calls = true;
-                        self.call_sites.retain(|(from, _), _| *from != target.id);
+                if need_in {
+                    self.call_sites.retain(|(_, to), _| *to != target.id);
+
+                    if caps.call_hierarchy
+                        && let Some(ref item) = call_item
+                    {
                         let calls =
-                            lsp.outgoing_calls(target_file.language, &abs_target_path, item)?;
+                            lsp.incoming_calls(target_file.language, &abs_target_path, item)?;
                         for call in calls {
-                            if let Some(callee_id) = map_location_to_symbol_id(
+                            if let Some(caller_id) = map_location_to_symbol_id(
                                 &self.repo_root,
                                 store,
                                 &mut file_sym_cache,
-                                &call.to.uri,
-                                call.to.selection_range.start.line,
-                            )? && callee_id != target.id
+                                &call.from.uri,
+                                call.from.selection_range.start.line,
+                            )? && caller_id != target.id
                             {
                                 insert_preferred_edge(
-                                    &mut discovered_out,
-                                    callee_id,
+                                    &mut discovered_in,
+                                    caller_id,
                                     EdgeKind::Calls,
                                 );
                                 for range in &call.from_ranges {
                                     record_call_line(
                                         &mut self.call_sites,
+                                        caller_id,
                                         target.id,
-                                        callee_id,
                                         range.start.line,
                                     );
                                 }
                             }
                         }
                     }
-                } else {
-                    lsp_note = Some(
-                        "language server does not support callHierarchy; outgoing calls unavailable"
-                            .to_string(),
-                    );
+
+                    if caps.references {
+                        let refs =
+                            lsp.references(target_file.language, &abs_target_path, pos, false)?;
+                        for loc in refs {
+                            if let Some(referrer_id) = map_location_to_symbol_id(
+                                &self.repo_root,
+                                store,
+                                &mut file_sym_cache,
+                                &loc.uri,
+                                loc.range.start.line,
+                            )? && referrer_id != target.id
+                            {
+                                insert_preferred_edge(
+                                    &mut discovered_in,
+                                    referrer_id,
+                                    EdgeKind::References,
+                                );
+                                record_call_line(
+                                    &mut self.call_sites,
+                                    referrer_id,
+                                    target.id,
+                                    loc.range.start.line,
+                                );
+                            }
+                        }
+                    }
+                    found_in = discovered_in.len();
                 }
 
-                if queried_calls {
-                    let mut merged: Vec<GraphEdge> = store
-                        .get_outgoing_edges(target.id)?
-                        .into_iter()
-                        .filter(|e| e.kind != EdgeKind::Calls)
-                        .collect();
-                    for (callee_id, kind) in discovered_out {
-                        upsert_edge(&mut merged, target.id, callee_id, kind);
+                if need_out {
+                    if caps.call_hierarchy {
+                        if let Some(ref item) = call_item {
+                            queried_calls = true;
+                            self.call_sites.retain(|(from, _), _| *from != target.id);
+                            let calls =
+                                lsp.outgoing_calls(target_file.language, &abs_target_path, item)?;
+                            for call in calls {
+                                if let Some(callee_id) = map_location_to_symbol_id(
+                                    &self.repo_root,
+                                    store,
+                                    &mut file_sym_cache,
+                                    &call.to.uri,
+                                    call.to.selection_range.start.line,
+                                )? && callee_id != target.id
+                                {
+                                    insert_preferred_edge(
+                                        &mut discovered_out,
+                                        callee_id,
+                                        EdgeKind::Calls,
+                                    );
+                                    for range in &call.from_ranges {
+                                        record_call_line(
+                                            &mut self.call_sites,
+                                            target.id,
+                                            callee_id,
+                                            range.start.line,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        lsp_note = Some(
+                            "language server does not support callHierarchy; outgoing calls unavailable"
+                                .to_string(),
+                        );
                     }
-                    store.put_edges(target.id, &merged)?;
+                    found_out = discovered_out.len();
                 }
-                self.resolved_outgoing.insert(target.id);
+
+                let indexing = lsp.is_indexing(target_file.language, &abs_target_path);
+                if indexing && found_in == 0 && found_out == 0 && !retried_after_index {
+                    retried_after_index = true;
+                    let ready = lsp.wait_until_ready(target_file.language, &abs_target_path);
+                    if ready {
+                        continue;
+                    }
+                }
+
+                let still_indexing = indexing
+                    && lsp.is_indexing(target_file.language, &abs_target_path)
+                    && found_in == 0
+                    && found_out == 0;
+
+                if need_in {
+                    for (caller_id, kind) in discovered_in {
+                        let mut existing = store.get_outgoing_edges(caller_id)?;
+                        upsert_edge(&mut existing, caller_id, target.id, kind);
+                        store.put_edges(caller_id, &existing)?;
+                    }
+                    if !still_indexing {
+                        self.resolved_incoming.insert(target.id);
+                    }
+                }
+
+                if need_out {
+                    if queried_calls {
+                        let mut merged: Vec<GraphEdge> = store
+                            .get_outgoing_edges(target.id)?
+                            .into_iter()
+                            .filter(|e| e.kind != EdgeKind::Calls)
+                            .collect();
+                        for (callee_id, kind) in discovered_out {
+                            upsert_edge(&mut merged, target.id, callee_id, kind);
+                        }
+                        store.put_edges(target.id, &merged)?;
+                    }
+                    if !still_indexing {
+                        self.resolved_outgoing.insert(target.id);
+                    }
+                }
+
+                if still_indexing && lsp_note.is_none() {
+                    lsp_note =
+                        Some("language server still indexing; empty result not cached".to_string());
+                }
+
+                break;
             }
 
             store.flush()?;
@@ -1240,6 +1295,131 @@ pub fn callee() {}
             .unwrap();
         assert!(!res.from_cache);
         assert_eq!(healthy.stats.prepare, 1);
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn waits_for_indexing_and_avoids_caching_unready_empty_graph() {
+        struct IndexingMockLsp {
+            indexing: bool,
+            become_ready: bool,
+            uri: String,
+            prepare_calls: usize,
+            wait_calls: usize,
+        }
+
+        impl LspQueryClient for IndexingMockLsp {
+            fn capabilities(
+                &mut self,
+                _lang: Language,
+                _file_path: &Path,
+            ) -> Result<LspCapabilities> {
+                Ok(LspCapabilities {
+                    references: true,
+                    definition: true,
+                    call_hierarchy: true,
+                })
+            }
+
+            fn references(
+                &mut self,
+                _lang: Language,
+                _file_path: &Path,
+                _pos: LspPosition,
+                _include_declaration: bool,
+            ) -> Result<Vec<LspLocation>> {
+                if self.indexing {
+                    Ok(vec![])
+                } else {
+                    Ok(vec![LspLocation {
+                        uri: self.uri.clone(),
+                        range: make_range(1),
+                    }])
+                }
+            }
+
+            fn prepare_call_hierarchy(
+                &mut self,
+                _lang: Language,
+                _file_path: &Path,
+                pos: LspPosition,
+            ) -> Result<Vec<LspCallHierarchyItem>> {
+                self.prepare_calls += 1;
+                if self.indexing {
+                    Ok(vec![])
+                } else {
+                    Ok(vec![make_item("target", &self.uri, pos.line)])
+                }
+            }
+
+            fn incoming_calls(
+                &mut self,
+                _lang: Language,
+                _file_path: &Path,
+                _item: &LspCallHierarchyItem,
+            ) -> Result<Vec<LspIncomingCall>> {
+                Ok(vec![])
+            }
+
+            fn outgoing_calls(
+                &mut self,
+                _lang: Language,
+                _file_path: &Path,
+                _item: &LspCallHierarchyItem,
+            ) -> Result<Vec<LspOutgoingCall>> {
+                Ok(vec![])
+            }
+
+            fn is_indexing(&self, _lang: Language, _file_path: &Path) -> bool {
+                self.indexing
+            }
+
+            fn wait_until_ready(&mut self, _lang: Language, _file_path: &Path) -> bool {
+                self.wait_calls += 1;
+                if self.become_ready {
+                    self.indexing = false;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+
+        let (repo, _db, mut store) = temp_workspace("indexing_retry");
+        let (uri, _) = seed_three_symbols(&repo, &mut store);
+        let mut engine = GraphEngine::new(repo.clone());
+        let req = InspectRequest::new(SymbolTarget::ById(SymbolId(2)));
+
+        // Case 1: server stays unready -> must NOT cache empty 0/0 result.
+        let mut stuck = IndexingMockLsp {
+            indexing: true,
+            become_ready: false,
+            uri: uri.clone(),
+            prepare_calls: 0,
+            wait_calls: 0,
+        };
+        let res = engine.inspect_symbol(&mut store, &mut stuck, &req).unwrap();
+        assert_eq!(stuck.wait_calls, 1);
+        assert!(res.incoming.is_empty());
+        assert!(res.lsp_note.as_deref().unwrap().contains("not cached"));
+
+        // Case 2: next call retries, waits until ready, and discovers caller.
+        let mut recovering = IndexingMockLsp {
+            indexing: true,
+            become_ready: true,
+            uri,
+            prepare_calls: 0,
+            wait_calls: 0,
+        };
+        let res = engine
+            .inspect_symbol(&mut store, &mut recovering, &req)
+            .unwrap();
+        assert_eq!(recovering.wait_calls, 1);
+        assert_eq!(recovering.prepare_calls, 2);
+        assert_eq!(res.incoming.len(), 1);
+        assert!(!res.from_cache);
 
         drop(store);
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());

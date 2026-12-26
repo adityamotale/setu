@@ -175,6 +175,36 @@ impl LspPool {
         })
     }
 
+    /// Returns `true` if the server owning `file_path` is currently indexing.
+    pub(crate) fn is_indexing(&self, lang: Language, file_path: &Path) -> bool {
+        let Ok(spec) = (self.discover)(lang) else {
+            return false;
+        };
+        let abs_path = self.resolve_abs_path(file_path);
+        let project_root = roots::resolve_project_root(&self.repo_root, &abs_path, lang);
+        self.servers
+            .get(&(spec.kind, project_root))
+            .is_some_and(|server| server.client.is_indexing())
+    }
+
+    /// Waits for an actively indexing server owning `file_path` to reach readiness.
+    ///
+    /// Returns `true` if ready, `false` if still indexing after `init_timeout`.
+    pub(crate) fn wait_until_ready(&mut self, lang: Language, file_path: &Path) -> bool {
+        let Ok(spec) = (self.discover)(lang) else {
+            return true;
+        };
+        let abs_path = self.resolve_abs_path(file_path);
+        let project_root = roots::resolve_project_root(&self.repo_root, &abs_path, lang);
+        let timeout = self.config.init_timeout;
+        let Some(server) = self.servers.get_mut(&(spec.kind, project_root)) else {
+            return true;
+        };
+        let ready = server.client.wait_until_ready(timeout);
+        server.last_used = Instant::now();
+        ready
+    }
+
     /// Sends best-effort `textDocument/didClose` for any active server tracking `file_path`.
     pub(crate) fn notify_file_deleted(&mut self, file_path: &Path) {
         let abs_path = self.resolve_abs_path(file_path);
