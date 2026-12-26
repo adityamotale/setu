@@ -166,7 +166,7 @@ mod tests {
             assert_eq!(init["id"], 1);
             assert_eq!(init["result"]["serverInfo"]["name"], "setu");
             assert_eq!(list["id"], 2);
-            assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
+            assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 3);
             assert!(
                 handshake_ms < 500,
                 "control handshake took too long: {handshake_ms}ms"
@@ -188,7 +188,7 @@ mod tests {
             let sym = send_and_recv(
                 &mut stream,
                 &mut reader,
-                r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"ObsoleteZzzWidget"}}}"#,
+                r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"query":"ObsoleteZzzWidget","mode":"symbol"}}}"#,
             );
             assert_eq!(sym["result"]["isError"], false);
             assert!(
@@ -201,7 +201,7 @@ mod tests {
             let anc = send_and_recv(
                 &mut stream,
                 &mut reader,
-                r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search_anchored","arguments":{"query":"Total Balance","scope":"ui_text"}}}"#,
+                r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search","arguments":{"query":"Total Balance","scope":"ui_text"}}}"#,
             );
             assert_eq!(anc["result"]["isError"], false);
             assert!(
@@ -221,7 +221,7 @@ mod tests {
             let added = send_and_recv(
                 &mut stream,
                 &mut reader,
-                r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"UpdatedLedgerCore"}}}"#,
+                r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search","arguments":{"query":"UpdatedLedgerCore","mode":"symbol"}}}"#,
             );
             assert!(
                 added["result"]["content"][0]["text"]
@@ -233,7 +233,7 @@ mod tests {
             let removed = send_and_recv(
                 &mut stream,
                 &mut reader,
-                r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"ObsoleteZzzWidget"}}}"#,
+                r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search","arguments":{"query":"ObsoleteZzzWidget","mode":"symbol"}}}"#,
             );
             assert_eq!(
                 removed["result"]["content"][0]["text"].as_str().unwrap(),

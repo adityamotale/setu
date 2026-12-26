@@ -19,19 +19,14 @@ use crate::{McpClient, TempDir, load_manifest, repo_root, resolve_path, utc_time
 const NOOP_PROMPT: &str = "Reply with OK only. Do not call any tools.";
 const ROUTING_SNIPPET: &str = "\
 ## Code Navigation (Setu MCP)
-Use Setu MCP directly instead of `rg`/`grep`: `get_repo_map` (orientation), `search_symbols` \
-(definitions), `search_anchored` (UI/i18n/routes/config/errors/docs), `inspect_symbol` by `name` \
-directly (callers/callees/refs with 1-based `at L...` call-site lines).
-Trust Setu's compiler-accurate results without re-verifying via `rg`/`read_file` unless Setu \
-errors or returns empty.
+Use Setu MCP directly instead of `rg`/`grep`: `get_repo_map` (orientation), `search` \
+(unified AST symbols + UI/i18n/routes/config/errors/docs with inline 1-based snippets), \
+and `inspect_symbol` ONLY for caller/callee/reference call-graph or refactor blast-radius analysis.
+Trust Setu's 1-based numbered snippets and compiler-accurate results without re-verifying via \
+`rg`/`read_file` unless Setu errors or returns empty.
 ";
 
-const SETU_TOOL_NAMES: &[&str] = &[
-    "get_repo_map",
-    "search_symbols",
-    "search_anchored",
-    "inspect_symbol",
-];
+const SETU_TOOL_NAMES: &[&str] = &["get_repo_map", "search", "inspect_symbol"];
 const GREP_TOOL_NAMES: &[&str] = &[
     "grep_search",
     "find_by_name",
@@ -39,7 +34,6 @@ const GREP_TOOL_NAMES: &[&str] = &[
     "ripgrep",
     "rg",
     "glob",
-    "search",
 ];
 const FILE_READ_TOOL_NAMES: &[&str] = &["view_file", "read_file", "read", "sed_file", "list_dir"];
 const FILE_ARG_KEYS: &[&str] = &[

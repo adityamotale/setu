@@ -4,37 +4,37 @@
   "model": "cli-default",
   "binary": "/home/penguin/setu/target/release/setu",
   "print_timeout_seconds": 240,
-  "timestamp_utc": "2026-12-25T09:21:03Z",
+  "timestamp_utc": "2026-12-26T08:24:23Z",
   "calibrations": {
     "caddy": {
-      "arm_a_init_s": 10.66,
-      "arm_b_init_s": 10.8,
-      "arm_b_prewarm_s": 3.21
+      "arm_a_init_s": 7.68,
+      "arm_b_init_s": 8.74,
+      "arm_b_prewarm_s": 1.72
     },
     "excalidraw": {
-      "arm_a_init_s": 11.5,
-      "arm_b_init_s": 10.58,
-      "arm_b_prewarm_s": 12.98
+      "arm_a_init_s": 11.3,
+      "arm_b_init_s": 10.25,
+      "arm_b_prewarm_s": 10.96
     },
     "fastapi": {
-      "arm_a_init_s": 11.15,
-      "arm_b_init_s": 10.76,
-      "arm_b_prewarm_s": 16.15
+      "arm_a_init_s": 9.59,
+      "arm_b_init_s": 8.14,
+      "arm_b_prewarm_s": 8.06
     },
     "jq": {
-      "arm_a_init_s": 10.59,
-      "arm_b_init_s": 11.35,
-      "arm_b_prewarm_s": 0.65
+      "arm_a_init_s": 8.28,
+      "arm_b_init_s": 9.84,
+      "arm_b_prewarm_s": 0.27
     },
     "ripgrep": {
-      "arm_a_init_s": 9.1,
-      "arm_b_init_s": 8.74,
-      "arm_b_prewarm_s": 1.4
+      "arm_a_init_s": 9.59,
+      "arm_b_init_s": 9.59,
+      "arm_b_prewarm_s": 0.93
     },
     "setu": {
-      "arm_a_init_s": 9.29,
-      "arm_b_init_s": 9.19,
-      "arm_b_prewarm_s": 0.5
+      "arm_a_init_s": 12.3,
+      "arm_b_init_s": 8.59,
+      "arm_b_prewarm_s": 0.24
     }
   },
   "results": [
@@ -59,26 +59,25 @@
           "138"
         ],
         "missing_checks": [],
-        "input_tokens": 26706,
-        "output_tokens": 1051,
-        "thinking_tokens": 546,
-        "cache_read_tokens": 73129,
-        "total_tokens": 27757,
+        "input_tokens": 24175,
+        "output_tokens": 849,
+        "thinking_tokens": 357,
+        "cache_read_tokens": 53396,
+        "total_tokens": 25024,
         "num_turns": 1,
-        "tool_calls_total": 5,
+        "tool_calls_total": 4,
         "setu_calls": 0,
         "grep_or_rg_calls": 3,
-        "file_read_calls": 2,
+        "file_read_calls": 1,
         "other_calls": 0,
-        "unique_files_read": 2,
+        "unique_files_read": 1,
         "unique_files_list": [
-          "packages/excalidraw/components/ColorPicker/Picker.tsx",
-          "packages/excalidraw/components/ColorPicker/keyboardNavHandlers.ts"
+          "packages/excalidraw/components/ColorPicker/Picker.tsx"
         ],
-        "init_baseline_s": 11.5,
-        "raw_duration_s": 34.2,
-        "net_task_s": 22.7,
-        "conversation_id": "241b10a2-f647-468b-8536-4931a22affb2",
+        "init_baseline_s": 11.3,
+        "raw_duration_s": 23.2,
+        "net_task_s": 11.9,
+        "conversation_id": "7ff1c626-a9b4-43c1-a67d-dc9cea09acb3",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -93,7 +92,7 @@
             "step": 2,
             "tool": "run_command",
             "category": "grep",
-            "target": "git grep -n \"labels\\.colorPicker\" -- \"*.tsx\" \"*.ts\""
+            "target": "git grep -n \"labels\\.colorPicker\""
           },
           {
             "step": 3,
@@ -103,18 +102,12 @@
           },
           {
             "step": 4,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "packages/excalidraw/components/ColorPicker/keyboardNavHandlers.ts"
-          },
-          {
-            "step": 5,
             "tool": "run_command",
             "category": "grep",
-            "target": "git grep -n \"export const colorPickerKeyNavHandler\\|export const Picker \" -- packages/e..."
+            "target": "git grep -n \"colorPickerKeyNavHandler\" packages/excalidraw/components/ColorPicker/keybo..."
           }
         ],
-        "response_preview": "- **i18n label (`\"labels.colorPicker\"`):** - File: [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) (`packages/excalidraw/components/ColorPicker/Picker.tsx`) - Line: `152` - Enclosing component: `Picker` (defined at line `52`) - **Keyboard navigation handler (`onKeyDown`):** - Symbol: `colorPickerKeyNavHandler` - File: [ke...",
+        "response_preview": "- **Label render site** - File: [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) (`packages/excalidraw/components/ColorPicker/Picker.tsx`) - Line: `152` (`aria-label={t(\"labels.colorPicker\")}`) - Enclosing component: `Picker` - **Keyboard navigation handler (`onKeyDown` at [Picker.tsx](file:///home/penguin/setu/bench_repos...",
         "error": ""
       },
       "arm_b": {
@@ -134,28 +127,26 @@
           "138"
         ],
         "missing_checks": [],
-        "input_tokens": 27742,
-        "output_tokens": 1209,
-        "thinking_tokens": 644,
-        "cache_read_tokens": 74527,
-        "total_tokens": 28951,
+        "input_tokens": 22985,
+        "output_tokens": 969,
+        "thinking_tokens": 597,
+        "cache_read_tokens": 43111,
+        "total_tokens": 23954,
         "num_turns": 1,
-        "tool_calls_total": 6,
-        "setu_calls": 2,
+        "tool_calls_total": 3,
+        "setu_calls": 1,
         "grep_or_rg_calls": 0,
-        "file_read_calls": 4,
+        "file_read_calls": 2,
         "other_calls": 0,
-        "unique_files_read": 4,
+        "unique_files_read": 2,
         "unique_files_list": [
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
-          "packages/excalidraw/components/ColorPicker/Picker.tsx",
-          "packages/excalidraw/components/ColorPicker/keyboardNavHandlers.ts"
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "packages/excalidraw/components/ColorPicker/Picker.tsx"
         ],
-        "init_baseline_s": 10.58,
-        "raw_duration_s": 35.83,
-        "net_task_s": 25.25,
-        "conversation_id": "03fff3ba-0e8a-4c8d-aaa6-a1ce806fff94",
+        "init_baseline_s": 10.25,
+        "raw_duration_s": 16.49,
+        "net_task_s": 6.24,
+        "conversation_id": "329a6a5f-a4ec-4ac2-ba18-c6e7691c62fa",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
         "setu_tool_seen_in_trace": true,
@@ -164,40 +155,22 @@
             "step": 1,
             "tool": "read_file",
             "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
           },
           {
             "step": 2,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
-          },
-          {
-            "step": 3,
-            "tool": "setu:search_anchored",
+            "tool": "setu:search",
             "category": "setu",
             "target": "labels.colorPicker"
           },
           {
-            "step": 4,
+            "step": 3,
             "tool": "read_file",
             "category": "file_read",
             "target": "packages/excalidraw/components/ColorPicker/Picker.tsx"
-          },
-          {
-            "step": 5,
-            "tool": "setu:inspect_symbol",
-            "category": "setu",
-            "target": "colorPickerKeyNavHandler (packages/excalidraw/components/ColorPicker/keyboardNavHandler..."
-          },
-          {
-            "step": 6,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "packages/excalidraw/components/ColorPicker/keyboardNavHandlers.ts"
           }
         ],
-        "response_preview": "- **i18n label `\"labels.colorPicker\"`** - File: [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) (`packages/excalidraw/components/ColorPicker/Picker.tsx`) - Line: `152` (`aria-label={t(\"labels.colorPicker\")}`) - Enclosing component: `Picker` (line `52`) - **`onKeyDown` keyboard navigation handler** - Symbol: `colorPickerKe...",
+        "response_preview": "- **i18n label (`\"labels.colorPicker\"`)**: [Picker.tsx](file:///home/penguin/setu/bench_repos/excalidraw/packages/excalidraw/components/ColorPicker/Picker.tsx#L152) (`packages/excalidraw/components/ColorPicker/Picker.tsx`), line **152**, enclosing component **`Picker`** (defined at line 52 via `React.forwardRef`) - **Keyboard navigation handler (`onKeyDown`)**: **`colorPickerKeyNavHandler`**, d...",
         "error": ""
       }
     },
@@ -220,25 +193,25 @@
           "1608"
         ],
         "missing_checks": [],
-        "input_tokens": 23818,
-        "output_tokens": 686,
-        "thinking_tokens": 276,
-        "cache_read_tokens": 48803,
-        "total_tokens": 24504,
+        "input_tokens": 25725,
+        "output_tokens": 713,
+        "thinking_tokens": 226,
+        "cache_read_tokens": 61505,
+        "total_tokens": 26438,
         "num_turns": 1,
-        "tool_calls_total": 4,
+        "tool_calls_total": 5,
         "setu_calls": 0,
-        "grep_or_rg_calls": 3,
+        "grep_or_rg_calls": 4,
         "file_read_calls": 1,
         "other_calls": 0,
         "unique_files_read": 1,
         "unique_files_list": [
           "fastapi/routing.py"
         ],
-        "init_baseline_s": 11.15,
-        "raw_duration_s": 31.95,
-        "net_task_s": 20.8,
-        "conversation_id": "85a2e72f-5371-4021-aaff-408b9d244efa",
+        "init_baseline_s": 9.59,
+        "raw_duration_s": 33.18,
+        "net_task_s": 23.59,
+        "conversation_id": "6abd4141-933a-452b-94ee-5d5d9cceb3b3",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -247,13 +220,13 @@
             "step": 1,
             "tool": "run_command",
             "category": "grep",
-            "target": "rg -n \"Response not awaited\" fastapi/"
+            "target": "rg -n \"Response not awaited\\.\" fastapi/"
           },
           {
             "step": 2,
             "tool": "run_command",
             "category": "grep",
-            "target": "git grep -n \"Response not awaited\" fastapi/"
+            "target": "grep -rn \"Response not awaited\\.\" fastapi/"
           },
           {
             "step": 3,
@@ -265,10 +238,16 @@
             "step": 4,
             "tool": "run_command",
             "category": "grep",
-            "target": "git grep -n \"request_response\" fastapi/"
+            "target": "grep -rn \"request_response(\" fastapi/"
+          },
+          {
+            "step": 5,
+            "tool": "run_command",
+            "category": "grep",
+            "target": "grep -rn \"request_response\" fastapi/"
           }
         ],
-        "response_preview": "- **File:** [fastapi/routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py) - **`raise` line:** `171` (`raise FastAPIError(...)`) - **Enclosing outer function:** `request_response` (defined at line `143`) - **Call sites in `fastapi/`:** - [fastapi/routing.py:1326](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L1326): `request_response(self.get_route_han...",
+        "response_preview": "- **File:** [fastapi/routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L171) - **`raise` line:** `171` - **Enclosing outer function:** `request_response` ([fastapi/routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L143)) - **Call sites in `fastapi/`:** - [fastapi/routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L1...",
         "error": ""
       },
       "arm_b": {
@@ -286,27 +265,26 @@
           "1608"
         ],
         "missing_checks": [],
-        "input_tokens": 22454,
-        "output_tokens": 895,
-        "thinking_tokens": 395,
-        "cache_read_tokens": 38323,
-        "total_tokens": 23349,
+        "input_tokens": 22577,
+        "output_tokens": 932,
+        "thinking_tokens": 479,
+        "cache_read_tokens": 38830,
+        "total_tokens": 23509,
         "num_turns": 1,
-        "tool_calls_total": 5,
+        "tool_calls_total": 4,
         "setu_calls": 2,
         "grep_or_rg_calls": 0,
-        "file_read_calls": 3,
+        "file_read_calls": 2,
         "other_calls": 0,
-        "unique_files_read": 3,
+        "unique_files_read": 2,
         "unique_files_list": [
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
-          "fastapi/routing.py"
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
         ],
-        "init_baseline_s": 10.76,
-        "raw_duration_s": 38.18,
-        "net_task_s": 27.42,
-        "conversation_id": "f5b11885-1ccc-45ed-adc4-080a8ef5f884",
+        "init_baseline_s": 8.14,
+        "raw_duration_s": 31.11,
+        "net_task_s": 22.97,
+        "conversation_id": "6ebcbf63-c549-4feb-8771-f933d0c15aec",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
         "setu_tool_seen_in_trace": true,
@@ -315,7 +293,7 @@
             "step": 1,
             "tool": "read_file",
             "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
           },
           {
             "step": 2,
@@ -325,7 +303,7 @@
           },
           {
             "step": 3,
-            "tool": "setu:search_anchored",
+            "tool": "setu:search",
             "category": "setu",
             "target": "Response not awaited."
           },
@@ -334,15 +312,9 @@
             "tool": "setu:inspect_symbol",
             "category": "setu",
             "target": "request_response (fastapi/routing.py)"
-          },
-          {
-            "step": 5,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "fastapi/routing.py"
           }
         ],
-        "response_preview": "- **File:** [fastapi/routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L171) - **`raise` line:** `171` (`raise FastAPIError(`; message string starts at line `172`) - **Enclosing outer function:** `request_response` ([fastapi/routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L143-L182)) - **Call sites in `fastapi/`:** - [fastapi/routing.py](f...",
+        "response_preview": "- **File:** [routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L171) (`fastapi/routing.py`) - **`raise` line:** `171` (`raise FastAPIError(...)`) - **Enclosing outer function:** `request_response` ([routing.py](file:///home/penguin/setu/bench_repos/fastapi/fastapi/routing.py#L143-L182)) - **Call sites in `fastapi/` (2):** 1. `fastapi/routing.py:1326` — `APIRoute.__ini...",
         "error": ""
       }
     },
@@ -372,25 +344,23 @@
           "673"
         ],
         "missing_checks": [],
-        "input_tokens": 21263,
-        "output_tokens": 632,
-        "thinking_tokens": 182,
-        "cache_read_tokens": 28852,
-        "total_tokens": 21895,
+        "input_tokens": 21876,
+        "output_tokens": 760,
+        "thinking_tokens": 241,
+        "cache_read_tokens": 29354,
+        "total_tokens": 22636,
         "num_turns": 1,
         "tool_calls_total": 2,
         "setu_calls": 0,
-        "grep_or_rg_calls": 1,
-        "file_read_calls": 1,
+        "grep_or_rg_calls": 2,
+        "file_read_calls": 0,
         "other_calls": 0,
-        "unique_files_read": 1,
-        "unique_files_list": [
-          "modules/caddyhttp/reverseproxy/reverseproxy.go"
-        ],
-        "init_baseline_s": 10.66,
-        "raw_duration_s": 18.9,
-        "net_task_s": 8.24,
-        "conversation_id": "1dca02ec-9ff2-4343-b8b4-6b8ebe3eeee7",
+        "unique_files_read": 0,
+        "unique_files_list": [],
+        "init_baseline_s": 7.68,
+        "raw_duration_s": 16.38,
+        "net_task_s": 8.7,
+        "conversation_id": "17f44ddf-c163-4895-a58b-8123dc19ffb3",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -399,16 +369,16 @@
             "step": 1,
             "tool": "run_command",
             "category": "grep",
-            "target": "grep -rn -E 'RegisterModule\\(|func \\(.*\\) (CaddyModule|Provision|Cleanup|ServeHTTP)\\(' ..."
+            "target": "grep -rn \"caddy.RegisterModule\" modules/caddyhttp/reverseproxy/"
           },
           {
             "step": 2,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "modules/caddyhttp/reverseproxy/reverseproxy.go"
+            "tool": "run_command",
+            "category": "grep",
+            "target": "grep -nE \"^(func init\\(\\)|type Handler struct|func \\((Handler|\\*Handler|.* \\*?Handler)\\..."
           }
         ],
-        "response_preview": "1. **Primary handler struct & file**: `Handler` in [reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go) (`modules/caddyhttp/reverseproxy/reverseproxy.go`) 2. **Module registration**: `init()` at line [83](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L82-L84) (`caddy.RegisterModule(Handler{})`)...",
+        "response_preview": "1. **Primary handler struct & file**: `Handler` in [reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L107) (`modules/caddyhttp/reverseproxy/reverseproxy.go`) 2. **Module registration**: `init()` calls `caddy.RegisterModule(Handler{})` at line **83** ([reverseproxy.go:82-83](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/r...",
         "error": ""
       },
       "arm_b": {
@@ -433,28 +403,26 @@
           "673"
         ],
         "missing_checks": [],
-        "input_tokens": 26457,
-        "output_tokens": 1310,
-        "thinking_tokens": 658,
-        "cache_read_tokens": 48865,
-        "total_tokens": 27767,
+        "input_tokens": 28822,
+        "output_tokens": 1467,
+        "thinking_tokens": 586,
+        "cache_read_tokens": 54277,
+        "total_tokens": 30289,
         "num_turns": 1,
-        "tool_calls_total": 6,
-        "setu_calls": 2,
+        "tool_calls_total": 8,
+        "setu_calls": 6,
         "grep_or_rg_calls": 0,
-        "file_read_calls": 4,
+        "file_read_calls": 2,
         "other_calls": 0,
-        "unique_files_read": 4,
+        "unique_files_read": 2,
         "unique_files_list": [
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
           "modules/caddyhttp/reverseproxy/reverseproxy.go"
         ],
-        "init_baseline_s": 10.8,
-        "raw_duration_s": 21.07,
-        "net_task_s": 10.27,
-        "conversation_id": "6f86b9dd-277c-461e-8506-723b1cd202d2",
+        "init_baseline_s": 8.74,
+        "raw_duration_s": 24.37,
+        "net_task_s": 15.63,
+        "conversation_id": "c8767552-df85-4e85-bd20-8df0e6e4d5a2",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
         "setu_tool_seen_in_trace": true,
@@ -463,40 +431,52 @@
             "step": 1,
             "tool": "read_file",
             "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
           },
           {
             "step": 2,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json"
-          },
-          {
-            "step": 3,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
-          },
-          {
-            "step": 4,
-            "tool": "setu:search_symbols",
+            "tool": "setu:search",
             "category": "setu",
             "target": "Handler"
           },
           {
-            "step": 5,
-            "tool": "setu:search_anchored",
+            "step": 3,
+            "tool": "setu:search",
             "category": "setu",
-            "target": "http.handlers.reverse_proxy"
+            "target": "CaddyModule"
+          },
+          {
+            "step": 4,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "Provision"
+          },
+          {
+            "step": 5,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "Cleanup"
           },
           {
             "step": 6,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "ServeHTTP"
+          },
+          {
+            "step": 7,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "init"
+          },
+          {
+            "step": 8,
             "tool": "read_file",
             "category": "file_read",
             "target": "modules/caddyhttp/reverseproxy/reverseproxy.go"
           }
         ],
-        "response_preview": "1. **Primary handler struct:** `Handler` in [reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L107-L300) (`modules/caddyhttp/reverseproxy/reverseproxy.go`) 2. **Module registration:** `init()` calls `caddy.RegisterModule(Handler{})` at [reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reversepr...",
+        "response_preview": "1. **Primary handler struct:** `Handler` in [modules/caddyhttp/reverseproxy/reverseproxy.go](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/reverseproxy.go#L107) 2. **Module registration:** `func init()` (line 82), calling `caddy.RegisterModule(Handler{})` at line 83 ([reverseproxy.go:82-84](file:///home/penguin/setu/bench_repos/caddy/modules/caddyhttp/reverseproxy/r...",
         "error": ""
       }
     },
@@ -523,11 +503,11 @@
           "586"
         ],
         "missing_checks": [],
-        "input_tokens": 21638,
-        "output_tokens": 1193,
-        "thinking_tokens": 615,
-        "cache_read_tokens": 37524,
-        "total_tokens": 22831,
+        "input_tokens": 21691,
+        "output_tokens": 1129,
+        "thinking_tokens": 535,
+        "cache_read_tokens": 37515,
+        "total_tokens": 22820,
         "num_turns": 1,
         "tool_calls_total": 5,
         "setu_calls": 0,
@@ -539,10 +519,10 @@
           "crates/core/flags/defs.rs",
           "crates/core/flags/hiargs.rs"
         ],
-        "init_baseline_s": 9.1,
-        "raw_duration_s": 25.82,
-        "net_task_s": 16.72,
-        "conversation_id": "2ff8e0c7-b7e7-495e-97de-4f13c10e910f",
+        "init_baseline_s": 9.59,
+        "raw_duration_s": 45.52,
+        "net_task_s": 35.93,
+        "conversation_id": "a1001d37-3f9d-429e-947a-8daf132ff00d",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -578,7 +558,7 @@
             "target": "grep -rn \"fn max_matches\" crates/searcher"
           }
         ],
-        "response_preview": "1. **CLI flag `update` site:** [crates/core/flags/defs.rs:4276](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/defs.rs#L4276-L4279) (`fn update`, setting `args.max_count = Some(convert::u64(&v.unwrap_value())?);` on line 4277) 2. **`HighArgs` to `SearcherBuilder`:** [crates/core/flags/hiargs.rs:742](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/hiargs.rs#L741-...",
+        "response_preview": "1. **CLI flag `update` site (`crates/core`)** - [defs.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/defs.rs#L4276-L4279): `fn update` at line `4276` sets `args.max_count = Some(convert::u64(&v.unwrap_value())?);` at line `4277` 2. **`HighArgs` to searcher builder (`crates/core`)** - [hiargs.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/hiargs.rs#L742)...",
         "error": ""
       },
       "arm_b": {
@@ -586,43 +566,41 @@
         "task_id": "ripgrep_multicrate_flow",
         "repo_id": "ripgrep",
         "status": "SUCCESS",
-        "accuracy": "PASS",
+        "accuracy": "FAIL",
         "matched_checks": [
           "crates/core/flags/defs.rs",
           "crates/core/flags/hiargs.rs",
           "crates/searcher/src/searcher/mod.rs",
           "defs.rs",
-          "4277",
           "hiargs.rs",
           "742",
           "searcher/mod.rs",
           "max_matches",
           "586"
         ],
-        "missing_checks": [],
-        "input_tokens": 28449,
-        "output_tokens": 1614,
-        "thinking_tokens": 736,
-        "cache_read_tokens": 71342,
-        "total_tokens": 30063,
+        "missing_checks": [
+          "4277"
+        ],
+        "input_tokens": 25122,
+        "output_tokens": 1662,
+        "thinking_tokens": 861,
+        "cache_read_tokens": 57757,
+        "total_tokens": 26784,
         "num_turns": 1,
-        "tool_calls_total": 11,
+        "tool_calls_total": 8,
         "setu_calls": 6,
         "grep_or_rg_calls": 0,
-        "file_read_calls": 5,
+        "file_read_calls": 2,
         "other_calls": 0,
-        "unique_files_read": 5,
+        "unique_files_read": 2,
         "unique_files_list": [
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
-          "crates/core/flags/hiargs.rs",
-          "crates/core/flags/defs.rs"
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
         ],
-        "init_baseline_s": 8.74,
-        "raw_duration_s": 27.47,
-        "net_task_s": 18.73,
-        "conversation_id": "b840fd7b-8a19-471c-824a-071d09c9bcc4",
+        "init_baseline_s": 9.59,
+        "raw_duration_s": 27.74,
+        "net_task_s": 18.15,
+        "conversation_id": "aff52bd4-1034-4a6b-a4ef-8a0c400b5366",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
         "setu_tool_seen_in_trace": true,
@@ -631,37 +609,37 @@
             "step": 1,
             "tool": "read_file",
             "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json"
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
           },
           {
             "step": 2,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "max_count"
           },
           {
             "step": 3,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "max_count"
+          },
+          {
+            "step": 4,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "MaxCount"
+          },
+          {
+            "step": 5,
             "tool": "read_file",
             "category": "file_read",
             "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
           },
           {
-            "step": 4,
-            "tool": "setu:search_symbols",
-            "category": "setu",
-            "target": "max_count"
-          },
-          {
-            "step": 5,
-            "tool": "setu:search_symbols",
-            "category": "setu",
-            "target": "max_count"
-          },
-          {
             "step": 6,
-            "tool": "setu:search_anchored",
+            "tool": "setu:search",
             "category": "setu",
-            "target": "max-count"
+            "target": "max_matches"
           },
           {
             "step": 7,
@@ -671,30 +649,12 @@
           },
           {
             "step": 8,
-            "tool": "setu:search_symbols",
+            "tool": "setu:search",
             "category": "setu",
-            "target": "HighArgs::searcher"
-          },
-          {
-            "step": 9,
-            "tool": "setu:search_anchored",
-            "category": "setu",
-            "target": "max_matches"
-          },
-          {
-            "step": 10,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "crates/core/flags/hiargs.rs"
-          },
-          {
-            "step": 11,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "crates/core/flags/defs.rs"
+            "target": "searcher"
           }
         ],
-        "response_preview": "1. **CLI flag `update` site (`crates/core`)**: [defs.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/defs.rs#L4276-L4279) — `MaxCount::update` starts at line `4276` and sets `args.max_count` at line `4277` 2. **`HiArgs` to searcher builder (`crates/core`)**: [hiargs.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/hiargs.rs#L742) — `.max_matches(self.max_c...",
+        "response_preview": "1. **CLI flag `update` site** — [defs.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/defs.rs#L4276-L4279) - `MaxCount::update` (`fn update(&self, v: FlagValue, args: &mut LowArgs) -> anyhow::Result<()>`) at line `4276` 2. **`HiArgs` -> `SearcherBuilder`** (named `HiArgs` in this repo) — [hiargs.rs](file:///home/penguin/setu/bench_repos/ripgrep/crates/core/flags/hiargs.rs#L7...",
         "error": ""
       }
     },
@@ -722,11 +682,11 @@
           "14"
         ],
         "missing_checks": [],
-        "input_tokens": 21812,
-        "output_tokens": 752,
-        "thinking_tokens": 315,
-        "cache_read_tokens": 36613,
-        "total_tokens": 22564,
+        "input_tokens": 21766,
+        "output_tokens": 866,
+        "thinking_tokens": 448,
+        "cache_read_tokens": 36509,
+        "total_tokens": 22632,
         "num_turns": 1,
         "tool_calls_total": 4,
         "setu_calls": 0,
@@ -738,10 +698,10 @@
           "src/jv.c",
           "Makefile.am"
         ],
-        "init_baseline_s": 10.59,
-        "raw_duration_s": 29.76,
-        "net_task_s": 19.17,
-        "conversation_id": "048aab2f-a631-418a-94db-2cc3afc9a0a2",
+        "init_baseline_s": 8.28,
+        "raw_duration_s": 26.4,
+        "net_task_s": 18.12,
+        "conversation_id": "2fedf3a0-7450-4e6c-b9d1-1cac46c5a858",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -762,7 +722,7 @@
             "step": 3,
             "tool": "run_command",
             "category": "grep",
-            "target": "grep -rn \"jv_invalid_with_msg\" src/*.h && grep -rn \"src/jv\\.c\" Makefile.am"
+            "target": "grep -rn \"jv_invalid_with_msg\" src/jv.h && grep -rn \"src/jv\\.c\" Makefile.am"
           },
           {
             "step": 4,
@@ -771,7 +731,7 @@
             "target": "Makefile.am"
           }
         ],
-        "response_preview": "1. **Error site**: [jv.c](file:///home/penguin/setu/bench_repos/jq/src/jv.c#L1015) (`src/jv.c`, line `1015`) - Enclosing function: `jv_array_set` - Helper called: `jv_invalid_with_msg` 2. **Helper declaration**: [jv.h](file:///home/penguin/setu/bench_repos/jq/src/jv.h#L70) (`src/jv.h`, line `70`: `jv jv_invalid_with_msg(jv);`) 3. **Makefile entry**: `LIBJQ_SRC` in [Makefile.am](file:///home/pen...",
+        "response_preview": "1. **Error site:** [src/jv.c](file:///home/penguin/setu/bench_repos/jq/src/jv.c#L1015), line `1015`, in `jv_array_set`, calling `jv_invalid_with_msg` 2. **Helper declaration:** [src/jv.h](file:///home/penguin/setu/bench_repos/jq/src/jv.h#L70), line `70` (`jv jv_invalid_with_msg(jv);`) 3. **Build entry:** `LIBJQ_SRC` in [Makefile.am](file:///home/penguin/setu/bench_repos/jq/Makefile.am#L13-L14),...",
         "error": ""
       },
       "arm_b": {
@@ -779,7 +739,7 @@
         "task_id": "jq_c_error_and_build",
         "repo_id": "jq",
         "status": "SUCCESS",
-        "accuracy": "PASS",
+        "accuracy": "FAIL",
         "matched_checks": [
           "src/jv.c",
           "src/jv.h",
@@ -790,34 +750,32 @@
           "jv_invalid_with_msg",
           "jv.h",
           "70",
-          "LIBJQ_SRC",
+          "LIBJQ_SRC"
+        ],
+        "missing_checks": [
           "14"
         ],
-        "missing_checks": [],
-        "input_tokens": 33384,
-        "output_tokens": 2581,
-        "thinking_tokens": 1878,
-        "cache_read_tokens": 97972,
-        "total_tokens": 35965,
+        "input_tokens": 26392,
+        "output_tokens": 1237,
+        "thinking_tokens": 721,
+        "cache_read_tokens": 57428,
+        "total_tokens": 27629,
         "num_turns": 1,
-        "tool_calls_total": 10,
+        "tool_calls_total": 5,
         "setu_calls": 2,
         "grep_or_rg_calls": 0,
-        "file_read_calls": 6,
-        "other_calls": 2,
-        "unique_files_read": 6,
+        "file_read_calls": 3,
+        "other_calls": 0,
+        "unique_files_read": 3,
         "unique_files_list": [
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
-          "src/jv.c",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
           "Makefile.am",
           "src/jv.h"
         ],
-        "init_baseline_s": 11.35,
-        "raw_duration_s": 34.72,
-        "net_task_s": 23.37,
-        "conversation_id": "7be31710-92b4-4067-9b77-fa99d25da85e",
+        "init_baseline_s": 9.84,
+        "raw_duration_s": 20.52,
+        "net_task_s": 10.68,
+        "conversation_id": "4d29b77f-ae38-4599-8047-dcd911a24b8e",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
         "setu_tool_seen_in_trace": true,
@@ -826,64 +784,34 @@
             "step": 1,
             "tool": "read_file",
             "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
           },
           {
             "step": 2,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_symbols.json"
-          },
-          {
-            "step": 3,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json"
-          },
-          {
-            "step": 4,
-            "tool": "setu:search_anchored",
+            "tool": "setu:search",
             "category": "setu",
             "target": "Out of bounds negative array index"
           },
           {
-            "step": 5,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "src/jv.c"
+            "step": 3,
+            "tool": "setu:search",
+            "category": "setu",
+            "target": "jv_invalid_with_msg"
           },
           {
-            "step": 6,
+            "step": 4,
             "tool": "read_file",
             "category": "file_read",
             "target": "Makefile.am"
           },
           {
-            "step": 7,
-            "tool": "setu:search_symbols",
-            "category": "setu",
-            "target": "jv_invalid_with_msg"
-          },
-          {
-            "step": 8,
+            "step": 5,
             "tool": "read_file",
             "category": "file_read",
             "target": "src/jv.h"
-          },
-          {
-            "step": 9,
-            "tool": "run_command",
-            "category": "other",
-            "target": "nl -ba Makefile.am | sed -n '12,16p'"
-          },
-          {
-            "step": 10,
-            "tool": "run_command",
-            "category": "other",
-            "target": "nl -ba src/jv.h | sed -n '68,72p'"
           }
         ],
-        "response_preview": "1. **Error site:** [src/jv.c](file:///home/penguin/setu/bench_repos/jq/src/jv.c#L1015) line `1015` in `jv_array_set` (lines `1007-1027`); calls `jv_invalid_with_msg` (wrapping `jv_string(\"Out of bounds negative array index\")`) 2. **Helper declaration:** [src/jv.h](file:///home/penguin/setu/bench_repos/jq/src/jv.h#L70) line `70` (`jv jv_invalid_with_msg(jv);`) 3. **Build variable:** `LIBJQ_SRC` ...",
+        "response_preview": "1. **Error site**: [src/jv.c](file:///home/penguin/setu/bench_repos/jq/src/jv.c#L1015), line 1015, inside `jv_array_set` (lines 1007–1027), calling `jv_invalid_with_msg`. 2. **Helper declaration**: `jv jv_invalid_with_msg(jv);` in [src/jv.h](file:///home/penguin/setu/bench_repos/jq/src/jv.h#L70), line 70. 3. **`Makefile.am` build variable**: `LIBJQ_SRC` in [Makefile.am](file:///home/penguin/set...",
         "error": ""
       }
     },
@@ -928,16 +856,16 @@
           "1675"
         ],
         "missing_checks": [],
-        "input_tokens": 43158,
-        "output_tokens": 2223,
-        "thinking_tokens": 1022,
-        "cache_read_tokens": 50414,
-        "total_tokens": 45381,
+        "input_tokens": 33144,
+        "output_tokens": 1913,
+        "thinking_tokens": 752,
+        "cache_read_tokens": 84491,
+        "total_tokens": 35057,
         "num_turns": 1,
-        "tool_calls_total": 12,
+        "tool_calls_total": 13,
         "setu_calls": 0,
         "grep_or_rg_calls": 2,
-        "file_read_calls": 10,
+        "file_read_calls": 11,
         "other_calls": 0,
         "unique_files_read": 6,
         "unique_files_list": [
@@ -948,10 +876,10 @@
           "src/store/turbo.rs",
           "src/workspace.rs"
         ],
-        "init_baseline_s": 9.29,
-        "raw_duration_s": 32.26,
-        "net_task_s": 22.97,
-        "conversation_id": "47443016-0f4d-4b41-a28f-dbeec66d3ccf",
+        "init_baseline_s": 12.3,
+        "raw_duration_s": 35.5,
+        "net_task_s": 23.2,
+        "conversation_id": "1fe56c83-e8f3-4e19-ba91-7a140183730b",
         "builtin_tools_count": 60,
         "setu_mcp_configured": false,
         "setu_tool_seen_in_trace": false,
@@ -1020,16 +948,22 @@
             "step": 11,
             "tool": "read_file",
             "category": "file_read",
-            "target": "src/workspace.rs"
+            "target": "src/store/turbo.rs"
           },
           {
             "step": 12,
             "tool": "read_file",
             "category": "file_read",
+            "target": "src/workspace.rs"
+          },
+          {
+            "step": 13,
+            "tool": "read_file",
+            "category": "file_read",
             "target": "src/store/turbo.rs"
           }
         ],
-        "response_preview": "No files modified. Excluding the definition ([src/io/reader.rs:48](file:///home/penguin/setu/src/io/reader.rs#L48)), re-export ([src/io/mod.rs:10](file:///home/penguin/setu/src/io/mod.rs#L10)), and `use` imports ([src/io/reader.rs:63](file:///home/penguin/setu/src/io/reader.rs#L63), [src/lsp/pool.rs:15](file:///home/penguin/setu/src/lsp/pool.rs#L15), [src/store/turbo.rs:14](file:///home/penguin...",
+        "response_preview": "Complete caller list for `hash_content` (defined at [reader.rs](file:///home/penguin/setu/src/io/reader.rs#L48); excludes the definition, `pub(crate) use` re-export, and `use` imports): ### Production callers (7 call sites across 6 functions) - `resolve_repo_paths` — [src/daemon/paths.rs](file:///home/penguin/setu/src/daemon/paths.rs#L58) (line 58) - `LspPool::prepare_document` — [src/lsp/pool....",
         "error": ""
       },
       "arm_b": {
@@ -1069,31 +1003,31 @@
           "1675"
         ],
         "missing_checks": [],
-        "input_tokens": 33874,
-        "output_tokens": 2790,
-        "thinking_tokens": 1450,
-        "cache_read_tokens": 97403,
-        "total_tokens": 36664,
+        "input_tokens": 55967,
+        "output_tokens": 2443,
+        "thinking_tokens": 1353,
+        "cache_read_tokens": 100821,
+        "total_tokens": 58410,
         "num_turns": 1,
-        "tool_calls_total": 15,
-        "setu_calls": 2,
+        "tool_calls_total": 16,
+        "setu_calls": 1,
         "grep_or_rg_calls": 2,
-        "file_read_calls": 11,
+        "file_read_calls": 13,
         "other_calls": 0,
         "unique_files_read": 7,
         "unique_files_list": [
           "/home/penguin/.gemini/antigravity-cli/mcp/setu/inspect_symbol.json",
-          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json",
+          "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json",
           "src/daemon/paths.rs",
           "src/lsp/pool.rs",
           "src/search/mod.rs",
           "src/store/turbo.rs",
           "src/workspace.rs"
         ],
-        "init_baseline_s": 9.19,
-        "raw_duration_s": 41.5,
-        "net_task_s": 32.31,
-        "conversation_id": "0049d64d-ca2a-4d01-abad-665392dc0d5c",
+        "init_baseline_s": 8.59,
+        "raw_duration_s": 35.0,
+        "net_task_s": 26.41,
+        "conversation_id": "d6940975-11f4-498d-8e46-8b64dea33183",
         "builtin_tools_count": 60,
         "setu_mcp_configured": true,
         "setu_tool_seen_in_trace": true,
@@ -1106,21 +1040,21 @@
           },
           {
             "step": 2,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search.json"
+          },
+          {
+            "step": 3,
             "tool": "setu:inspect_symbol",
             "category": "setu",
             "target": "hash_content"
           },
           {
-            "step": 3,
-            "tool": "read_file",
-            "category": "file_read",
-            "target": "/home/penguin/.gemini/antigravity-cli/mcp/setu/search_anchored.json"
-          },
-          {
             "step": 4,
             "tool": "run_command",
             "category": "grep",
-            "target": "rg -n 'hash_content'"
+            "target": "rg -n hash_content"
           },
           {
             "step": 5,
@@ -1130,27 +1064,27 @@
           },
           {
             "step": 6,
-            "tool": "setu:inspect_symbol",
-            "category": "setu",
-            "target": "hash_content"
-          },
-          {
-            "step": 7,
             "tool": "read_file",
             "category": "file_read",
             "target": "src/daemon/paths.rs"
           },
           {
-            "step": 8,
+            "step": 7,
             "tool": "read_file",
             "category": "file_read",
             "target": "src/lsp/pool.rs"
           },
           {
-            "step": 9,
+            "step": 8,
             "tool": "read_file",
             "category": "file_read",
             "target": "src/search/mod.rs"
+          },
+          {
+            "step": 9,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/store/turbo.rs"
           },
           {
             "step": 10,
@@ -1168,28 +1102,34 @@
             "step": 12,
             "tool": "read_file",
             "category": "file_read",
-            "target": "src/store/turbo.rs"
+            "target": "src/workspace.rs"
           },
           {
             "step": 13,
             "tool": "read_file",
             "category": "file_read",
-            "target": "src/workspace.rs"
+            "target": "src/daemon/paths.rs"
           },
           {
             "step": 14,
             "tool": "read_file",
             "category": "file_read",
-            "target": "src/store/turbo.rs"
+            "target": "src/workspace.rs"
           },
           {
             "step": 15,
             "tool": "read_file",
             "category": "file_read",
-            "target": "src/workspace.rs"
+            "target": "src/store/turbo.rs"
+          },
+          {
+            "step": 16,
+            "tool": "read_file",
+            "category": "file_read",
+            "target": "src/store/turbo.rs"
           }
         ],
-        "response_preview": "Complete caller list for `hash_content` (defined at [reader.rs](file:///home/penguin/setu/src/io/reader.rs#L48); excludes the definition, `pub(crate) use` re-export at [mod.rs](file:///home/penguin/setu/src/io/mod.rs#L10), and `use` imports at [reader.rs](file:///home/penguin/setu/src/io/reader.rs#L63), [pool.rs](file:///home/penguin/setu/src/lsp/pool.rs#L15), and [turbo.rs](file:///home/pengui...",
+        "response_preview": "Defined at [reader.rs](file:///home/penguin/setu/src/io/reader.rs#L48). (Note: `setu:inspect_symbol` returned 0 incoming edges, so callers were gathered via `git grep`.) ### Production Callers (7 call sites, 6 functions) - `resolve_repo_paths` — `src/daemon/paths.rs:58` - `prepare_document` — `src/lsp/pool.rs:242` - `path_bucket_key` — `src/store/turbo.rs:44` - `token_key` — `src/store/turbo.rs...",
         "error": ""
       }
     }

@@ -69,15 +69,15 @@ fn binary_stdio_shim_end_to_end() {
         "\n",
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
         "\n",
-        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"BillingEngine"}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"BillingEngine","mode":"symbol"}}}"#,
         "\n",
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect_symbol","arguments":{}}}"#,
         "\n",
         r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"inspect_symbol","arguments":{"name":"Billing Guide","file_path":"README.md"}}}"#,
         "\n",
-        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search_anchored","arguments":{"query":"invoice_failed","include_tests":false}}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search","arguments":{"query":"invoice_failed","mode":"anchor","include_tests":false}}}"#,
         "\n",
-        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"process_invoice"}}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search","arguments":{"query":"process_invoice","mode":"symbol"}}}"#,
         "\n"
     );
 
@@ -116,26 +116,15 @@ fn binary_stdio_shim_end_to_end() {
     assert_eq!(list["jsonrpc"], "2.0");
     assert_eq!(list["id"], 2);
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 3);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        vec![
-            "get_repo_map",
-            "search_symbols",
-            "search_anchored",
-            "inspect_symbol"
-        ]
-    );
+    assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
 
     assert_eq!(call["jsonrpc"], "2.0");
     assert_eq!(call["id"], 3);
-    assert!(
-        call["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("BillingEngine")
-    );
+    let call_text = call["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(call_text.contains("BillingEngine"));
+    assert!(call_text.contains("   1 | pub struct BillingEngine {}"));
 
     assert_eq!(inspect_missing["id"], 4);
     assert_eq!(inspect_missing["result"]["isError"], true);

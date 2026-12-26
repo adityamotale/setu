@@ -4,6 +4,7 @@
 //! share the exact same dispatch logic. Notifications (requests without `id`) return `None`.
 
 pub(crate) mod protocol;
+mod snippets;
 mod tools;
 
 use serde_json::{Value, json};
@@ -264,17 +265,9 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
         ));
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 3);
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(
-            names,
-            vec![
-                "get_repo_map",
-                "search_symbols",
-                "search_anchored",
-                "inspect_symbol"
-            ]
-        );
+        assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
     }
 
     #[test]
@@ -295,23 +288,49 @@ mod tests {
             &mut ws,
             &mut graph,
             &mut lsp,
-            r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"BillingCard","kind":"struct","path_prefix":"src/"}}}"#,
+            r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"search","arguments":{"query":"BillingCard","kind":"struct","path_prefix":"src/"}}}"#,
         ));
         assert_eq!(syms["result"]["isError"], false);
         let sym_text = syms["result"]["content"][0]["text"].as_str().unwrap();
         assert!(sym_text.contains("src/billing.rs"));
         assert!(sym_text.contains("(struct, exact)"));
+        assert!(sym_text.contains("   1 | pub struct BillingCard {}"));
+
+        let syms_no_code = parse_resp(handle_jsonrpc_line(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"search","arguments":{"query":"BillingCard","mode":"symbol","include_code":false}}}"#,
+        ));
+        assert_eq!(syms_no_code["result"]["isError"], false);
+        let sym_nc_text = syms_no_code["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(sym_nc_text.contains("(struct, exact)"));
+        assert!(!sym_nc_text.contains(" | pub struct"));
 
         let anc = parse_resp(handle_jsonrpc_line(
             &mut ws,
             &mut graph,
             &mut lsp,
-            r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"search_anchored","arguments":{"query":"Total Revenue","scope":"ui_text"}}}"#,
+            r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"search","arguments":{"query":"Total Revenue","scope":"ui_text"}}}"#,
         ));
         assert_eq!(anc["result"]["isError"], false);
         let anc_text = anc["result"]["content"][0]["text"].as_str().unwrap();
         assert!(anc_text.contains("[ui_text]"));
         assert!(anc_text.contains("SummaryCard"));
+        assert!(anc_text.contains("   2 | "));
+
+        let auto_both = parse_resp(handle_jsonrpc_line(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"search","arguments":{"query":"revenue","include_code":false}}}"#,
+        ));
+        assert_eq!(auto_both["result"]["isError"], false);
+        let auto_text = auto_both["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(auto_text.contains("Symbols:\n"));
+        assert!(auto_text.contains("Anchors:\n"));
     }
 
     #[test]
@@ -338,15 +357,23 @@ mod tests {
             &mut ws,
             &mut graph,
             &mut lsp,
-            r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"search_symbols","arguments":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"search","arguments":{}}}"#,
         ));
         assert_eq!(missing_query["result"]["isError"], true);
+
+        let bad_mode = parse_resp(handle_jsonrpc_line(
+            &mut ws,
+            &mut graph,
+            &mut lsp,
+            r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"search","arguments":{"query":"x","mode":"bogus"}}}"#,
+        ));
+        assert_eq!(bad_mode["result"]["isError"], true);
 
         let bad_kind = parse_resp(handle_jsonrpc_line(
             &mut ws,
             &mut graph,
             &mut lsp,
-            r#"{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"x","kind":"bogus"}}}"#,
+            r#"{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"search","arguments":{"query":"x","kind":"bogus"}}}"#,
         ));
         assert_eq!(bad_kind["result"]["isError"], true);
 
@@ -354,7 +381,7 @@ mod tests {
             &mut ws,
             &mut graph,
             &mut lsp,
-            r#"{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"search_anchored","arguments":{"query":"x","scope":"bogus"}}}"#,
+            r#"{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"search","arguments":{"query":"x","scope":"bogus"}}}"#,
         ));
         assert_eq!(bad_scope["result"]["isError"], true);
 

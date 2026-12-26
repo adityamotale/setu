@@ -1,22 +1,33 @@
 //! Compact MCP tool schemas, argument validation, and token-efficient plain-text formatting.
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use crate::graph::resolve::SymbolTarget;
 use crate::graph::{GraphDirection, GraphEngine, GraphNeighbor, InspectRequest, InspectResult};
 use crate::lsp::LspPool;
+use crate::mcp::snippets::{format_anchor_window, format_symbol_snippet, read_single_line};
 use crate::search::{
-    AnchorSearchQuery, MatchTier, RepoMapRequest, ResolvedAnchorOwner, SymbolSearchQuery,
+    AnchorHit, AnchorSearchQuery, MatchTier, RepoMapRequest, ResolvedAnchorOwner, SymbolHit,
+    SymbolSearchQuery,
 };
-use crate::types::{AnchorScope, EdgeKind, Language, SymbolId, SymbolKind};
+use crate::types::{AnchorScope, EdgeKind, SymbolId, SymbolKind};
 use crate::workspace::WorkspaceIndex;
 
 const VALID_KINDS: &str = "function|method|struct|class|enum|trait|interface|type_alias|const|static|module|component|macro";
 const VALID_SCOPES: &str = "ui_text|i18n|route|config_env|error_msg|docs";
-const VALID_LANGUAGES: &str = "rust|python|javascript|typescript|html|css|dart|yaml|toml|json|sql|markdown|go|env|shell|svelte|vue|proto|c|cpp|makefile";
 const VALID_DIRECTIONS: &str = "both|incoming|outgoing";
+const VALID_MODES: &str = "auto|symbol|anchor";
 
-/// Returns compact MCP `tools/list` schema definitions for all 4 Setu tools.
+const SYMBOL_SNIPPET_TOP_N: usize = 2;
+const SYMBOL_SNIPPET_MAX_LINES: usize = 25;
+const ANCHOR_SNIPPET_TOP_N: usize = 3;
+const ANCHOR_SNIPPET_RADIUS: u32 = 3;
+const INSPECT_TARGET_MAX_LINES: usize = 15;
+const INSPECT_CALLSITE_MAX_LINES: usize = 2;
+
+/// Returns compact MCP `tools/list` schema definitions for all 3 Setu tools.
 pub(crate) fn tool_definitions() -> Value {
     json!([
         {
@@ -32,49 +43,37 @@ pub(crate) fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "search_symbols",
-            "description": "Search code symbols (exact/prefix/BM25F/trigram) returning [sym:N] IDs and 1-based line ranges. Replaces rg for definitions.",
+            "name": "search",
+            "description": "Unified AST symbol & anchor search (symbols + UI text, routes, config/env, errors, docs) with 1-based lines and bounded inline source.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
-                    "limit": { "type": "integer", "default": 10 },
+                    "mode": { "type": "string", "enum": ["auto", "symbol", "anchor"], "default": "auto" },
                     "kind": { "type": "string", "description": VALID_KINDS },
-                    "language": { "type": "string" },
-                    "path_prefix": { "type": "string" },
-                    "include_tests": { "type": "boolean", "default": true }
-                },
-                "required": ["query"]
-            }
-        },
-        {
-            "name": "search_anchored",
-            "description": "Search UI text, i18n, routes, config/env, errors, or docs with 1-based lines and enclosing owner=. Replaces rg for literals.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string" },
-                    "limit": { "type": "integer", "default": 10 },
                     "scope": { "type": "string", "description": VALID_SCOPES },
                     "path_prefix": { "type": "string" },
-                    "include_tests": { "type": "boolean", "default": true }
+                    "include_tests": { "type": "boolean", "default": true },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 },
+                    "include_code": { "type": "boolean", "default": true }
                 },
                 "required": ["query"]
             }
         },
         {
             "name": "inspect_symbol",
-            "description": "Compiler-accurate callers/callees/refs via LSP with 1-based call-site lines (at L...). Pass name directly (no search_symbols needed) or symbol_id.",
+            "description": "Use ONLY for caller/callee/reference call-graph or refactor blast-radius analysis (not for ordinary symbol or text lookups). Returns 1-based lines and call-site snippets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "symbol_id": { "type": "integer", "description": "ID from [sym:N]" },
-                    "name": { "type": "string", "description": "Symbol or qualified name" },
-                    "file_path": { "type": "string", "description": "Optional relative path disambiguator" },
+                    "symbol_id": { "type": "integer" },
+                    "name": { "type": "string" },
+                    "file_path": { "type": "string" },
                     "direction": { "type": "string", "enum": ["both", "incoming", "outgoing"], "default": "both" },
                     "depth": { "type": "integer", "minimum": 1, "maximum": 2, "default": 1 },
                     "max_edges": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 },
-                    "force_refresh": { "type": "boolean", "default": false }
+                    "force_refresh": { "type": "boolean", "default": false },
+                    "include_code": { "type": "boolean", "default": true }
                 }
             }
         }
@@ -130,31 +129,20 @@ fn parse_anchor_scope(raw: &str) -> Result<AnchorScope, String> {
     }
 }
 
-fn parse_language(raw: &str) -> Result<Language, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchMode {
+    Auto,
+    Symbol,
+    Anchor,
+}
+
+fn parse_search_mode(raw: &str) -> Result<SearchMode, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "rust" | "rs" => Ok(Language::Rust),
-        "python" | "py" => Ok(Language::Python),
-        "javascript" | "js" => Ok(Language::JavaScript),
-        "typescript" | "ts" => Ok(Language::TypeScript),
-        "html" => Ok(Language::Html),
-        "css" => Ok(Language::Css),
-        "dart" => Ok(Language::Dart),
-        "yaml" | "yml" => Ok(Language::Yaml),
-        "toml" => Ok(Language::Toml),
-        "json" => Ok(Language::Json),
-        "sql" => Ok(Language::Sql),
-        "markdown" | "md" => Ok(Language::Markdown),
-        "go" => Ok(Language::Go),
-        "env" => Ok(Language::Env),
-        "shell" | "sh" => Ok(Language::Shell),
-        "svelte" => Ok(Language::Svelte),
-        "vue" => Ok(Language::Vue),
-        "proto" => Ok(Language::Proto),
-        "c" => Ok(Language::C),
-        "cpp" | "c++" => Ok(Language::Cpp),
-        "makefile" => Ok(Language::Makefile),
+        "auto" => Ok(SearchMode::Auto),
+        "symbol" => Ok(SearchMode::Symbol),
+        "anchor" => Ok(SearchMode::Anchor),
         other => Err(format!(
-            "invalid language '{other}'; expected one of: {VALID_LANGUAGES}"
+            "invalid mode '{other}'; expected one of: {VALID_MODES}"
         )),
     }
 }
@@ -271,6 +259,7 @@ struct ParsedInspectArgs<'a> {
     depth: u8,
     max_edges: usize,
     force_refresh: bool,
+    include_code: bool,
 }
 
 fn parse_inspect_args(args: &Value) -> Result<ParsedInspectArgs<'_>, String> {
@@ -301,6 +290,7 @@ fn parse_inspect_args(args: &Value) -> Result<ParsedInspectArgs<'_>, String> {
     let depth = u8::try_from(depth_raw.clamp(1, 2)).unwrap_or(1);
     let max_edges = optional_usize(args, "max_edges", 20)?.clamp(1, 50);
     let force_refresh = optional_bool(args, "force_refresh", false)?;
+    let include_code = optional_bool(args, "include_code", true)?;
 
     Ok(ParsedInspectArgs {
         target,
@@ -308,6 +298,7 @@ fn parse_inspect_args(args: &Value) -> Result<ParsedInspectArgs<'_>, String> {
         depth,
         max_edges,
         force_refresh,
+        include_code,
     })
 }
 
@@ -349,8 +340,46 @@ fn format_neighbor_line(n: &GraphNeighbor) -> String {
     )
 }
 
-/// Formats an `InspectResult` with 1-based line numbers for compact MCP display.
-pub(crate) fn format_inspect_result(res: &InspectResult, direction: GraphDirection) -> String {
+fn format_neighbor_with_code(
+    root: &Path,
+    n: &GraphNeighbor,
+    call_site_file: &str,
+    include_code: bool,
+) -> String {
+    let mut out = format_neighbor_line(n);
+    if !include_code {
+        return out;
+    }
+
+    if !n.call_lines.is_empty() && n.depth == 1 {
+        let mut emitted = 0usize;
+        for &line_idx in n.call_lines.iter().take(INSPECT_CALLSITE_MAX_LINES) {
+            if let Some(src) = read_single_line(root, call_site_file, line_idx) {
+                out.push_str(&format!("\n    L{} | {src}", line_idx.saturating_add(1)));
+                emitted += 1;
+            }
+        }
+        if emitted > 0 {
+            return out;
+        }
+    }
+
+    if let Some(def_src) = read_single_line(root, &n.file_path, n.start_line) {
+        out.push_str(&format!(
+            "\n    L{} | {def_src}",
+            n.start_line.saturating_add(1)
+        ));
+    }
+    out
+}
+
+/// Formats an `InspectResult` with 1-based line numbers and optional inline snippets.
+pub(crate) fn format_inspect_result(
+    res: &InspectResult,
+    direction: GraphDirection,
+    repo_root: &Path,
+    include_code: bool,
+) -> String {
     let source = if res.from_cache { "cache" } else { "lsp" };
     let mut out = format!(
         "[sym:{}] {} ({}) {}:{}-{} [{source}]",
@@ -366,6 +395,19 @@ pub(crate) fn format_inspect_result(res: &InspectResult, direction: GraphDirecti
         out.push_str(&format!("\nnote: {note}"));
     }
 
+    if include_code
+        && let Some(snip) = format_symbol_snippet(
+            repo_root,
+            &res.target_file_path,
+            res.target.start_line,
+            res.target.end_line,
+            INSPECT_TARGET_MAX_LINES,
+        )
+    {
+        out.push('\n');
+        out.push_str(&snip);
+    }
+
     if matches!(direction, GraphDirection::Both | GraphDirection::Incoming) {
         out.push_str(&format!(
             "\nIncoming ({}/{}):",
@@ -377,7 +419,12 @@ pub(crate) fn format_inspect_result(res: &InspectResult, direction: GraphDirecti
         } else {
             for n in &res.incoming {
                 out.push('\n');
-                out.push_str(&format_neighbor_line(n));
+                out.push_str(&format_neighbor_with_code(
+                    repo_root,
+                    n,
+                    &n.file_path,
+                    include_code,
+                ));
             }
         }
     }
@@ -393,7 +440,12 @@ pub(crate) fn format_inspect_result(res: &InspectResult, direction: GraphDirecti
         } else {
             for n in &res.outgoing {
                 out.push('\n');
-                out.push_str(&format_neighbor_line(n));
+                out.push_str(&format_neighbor_with_code(
+                    repo_root,
+                    n,
+                    &res.target_file_path,
+                    include_code,
+                ));
             }
         }
     }
@@ -412,11 +464,10 @@ pub(crate) fn call_tool(
 ) -> Value {
     match name {
         "get_repo_map" => handle_get_repo_map(workspace, args),
-        "search_symbols" => handle_search_symbols(workspace, args),
-        "search_anchored" => handle_search_anchored(workspace, args),
+        "search" => handle_search(workspace, args),
         "inspect_symbol" => handle_inspect_symbol(workspace, graph, lsp, args),
         other => tool_err(format!(
-            "unknown tool '{other}'; available tools: get_repo_map, search_symbols, search_anchored, inspect_symbol"
+            "unknown tool '{other}'; available tools: get_repo_map, search, inspect_symbol"
         )),
     }
 }
@@ -440,8 +491,14 @@ fn handle_inspect_symbol(
         force_refresh: parsed.force_refresh,
     };
 
+    let repo_root = workspace.repo_root().to_path_buf();
     match workspace.inspect_symbol(graph, lsp, &req) {
-        Ok(res) => tool_ok(format_inspect_result(&res, parsed.direction)),
+        Ok(res) => tool_ok(format_inspect_result(
+            &res,
+            parsed.direction,
+            &repo_root,
+            parsed.include_code,
+        )),
         Err(err) => tool_err(err.to_string()),
     }
 }
@@ -482,13 +539,110 @@ fn handle_get_repo_map(workspace: &WorkspaceIndex, args: &Value) -> Value {
     }
 }
 
-fn handle_search_symbols(workspace: &WorkspaceIndex, args: &Value) -> Value {
+fn format_symbol_hits(root: &Path, hits: &[SymbolHit], include_code: bool) -> String {
+    let mut out = String::with_capacity(hits.len() * 128);
+    for (i, h) in hits.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let sig = h.signature.replace('\n', " ");
+        let display = if sig.trim().is_empty() {
+            h.name.as_str()
+        } else {
+            sig.trim()
+        };
+        if h.qualified_name != h.name {
+            out.push_str(&format!(
+                "[sym:{}] {}:{}-{} ({}, {}) {} | {}",
+                h.symbol_id.0,
+                h.file_path,
+                h.start_line.saturating_add(1),
+                h.end_line.saturating_add(1),
+                kind_label(h.kind),
+                tier_label(h.match_tier),
+                h.qualified_name,
+                display
+            ));
+        } else {
+            out.push_str(&format!(
+                "[sym:{}] {}:{}-{} ({}, {}) {}",
+                h.symbol_id.0,
+                h.file_path,
+                h.start_line.saturating_add(1),
+                h.end_line.saturating_add(1),
+                kind_label(h.kind),
+                tier_label(h.match_tier),
+                display
+            ));
+        }
+        if include_code
+            && i < SYMBOL_SNIPPET_TOP_N
+            && let Some(snip) = format_symbol_snippet(
+                root,
+                &h.file_path,
+                h.start_line,
+                h.end_line,
+                SYMBOL_SNIPPET_MAX_LINES,
+            )
+        {
+            out.push('\n');
+            out.push_str(&snip);
+        }
+    }
+    out
+}
+
+fn format_anchor_hits(root: &Path, hits: &[AnchorHit], include_code: bool) -> String {
+    let mut out = String::with_capacity(hits.len() * 128);
+    for (i, h) in hits.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let owner = match &h.owner {
+            ResolvedAnchorOwner::Symbol {
+                qualified_name,
+                start_line,
+                end_line,
+                ..
+            } => format!(
+                "{qualified_name}(L{}-{})",
+                start_line.saturating_add(1),
+                end_line.saturating_add(1)
+            ),
+            ResolvedAnchorOwner::Structural(tag) => tag.clone(),
+        };
+        let text = h.text.replace('\n', " ");
+        out.push_str(&format!(
+            "[{}] {}:{} owner={} \"{}\"",
+            scope_label(h.scope),
+            h.file_path,
+            h.line.saturating_add(1),
+            owner,
+            text.trim()
+        ));
+        if include_code
+            && i < ANCHOR_SNIPPET_TOP_N
+            && let Some(window) =
+                format_anchor_window(root, &h.file_path, h.line, ANCHOR_SNIPPET_RADIUS)
+        {
+            out.push('\n');
+            out.push_str(&window);
+        }
+    }
+    out
+}
+
+fn handle_search(workspace: &WorkspaceIndex, args: &Value) -> Value {
     let query = match required_str(args, "query") {
         Ok(v) => v,
         Err(msg) => return tool_err(msg),
     };
-    let limit = match optional_usize(args, "limit", 10) {
-        Ok(v) => v,
+    let mode = match optional_str(args, "mode") {
+        Ok(Some(raw)) => match parse_search_mode(raw) {
+            Ok(m) => m,
+            Err(msg) => return tool_err(msg),
+        },
+        Ok(None) => SearchMode::Auto,
         Err(msg) => return tool_err(msg),
     };
     let kind = match optional_str(args, "kind") {
@@ -497,86 +651,6 @@ fn handle_search_symbols(workspace: &WorkspaceIndex, args: &Value) -> Value {
             Err(msg) => return tool_err(msg),
         },
         Ok(None) => None,
-        Err(msg) => return tool_err(msg),
-    };
-    let language = match optional_str(args, "language") {
-        Ok(Some(raw)) => match parse_language(raw) {
-            Ok(l) => Some(l),
-            Err(msg) => return tool_err(msg),
-        },
-        Ok(None) => None,
-        Err(msg) => return tool_err(msg),
-    };
-    let path_prefix = match optional_str(args, "path_prefix") {
-        Ok(v) => v,
-        Err(msg) => return tool_err(msg),
-    };
-    let include_tests = match optional_bool(args, "include_tests", true) {
-        Ok(v) => v,
-        Err(msg) => return tool_err(msg),
-    };
-
-    match workspace.search_symbols(&SymbolSearchQuery {
-        query,
-        limit,
-        kind,
-        language,
-        path_prefix,
-        include_tests,
-    }) {
-        Ok(hits) => {
-            if hits.is_empty() {
-                return tool_ok("no symbols matched".to_string());
-            }
-            let mut out = String::with_capacity(hits.len() * 96);
-            for (i, h) in hits.iter().enumerate() {
-                if i > 0 {
-                    out.push('\n');
-                }
-                let sig = h.signature.replace('\n', " ");
-                let display = if sig.trim().is_empty() {
-                    h.name.as_str()
-                } else {
-                    sig.trim()
-                };
-                if h.qualified_name != h.name {
-                    out.push_str(&format!(
-                        "[sym:{}] {}:{}-{} ({}, {}) {} | {}",
-                        h.symbol_id.0,
-                        h.file_path,
-                        h.start_line.saturating_add(1),
-                        h.end_line.saturating_add(1),
-                        kind_label(h.kind),
-                        tier_label(h.match_tier),
-                        h.qualified_name,
-                        display
-                    ));
-                } else {
-                    out.push_str(&format!(
-                        "[sym:{}] {}:{}-{} ({}, {}) {}",
-                        h.symbol_id.0,
-                        h.file_path,
-                        h.start_line.saturating_add(1),
-                        h.end_line.saturating_add(1),
-                        kind_label(h.kind),
-                        tier_label(h.match_tier),
-                        display
-                    ));
-                }
-            }
-            tool_ok(out)
-        }
-        Err(err) => tool_err(err.to_string()),
-    }
-}
-
-fn handle_search_anchored(workspace: &WorkspaceIndex, args: &Value) -> Value {
-    let query = match required_str(args, "query") {
-        Ok(v) => v,
-        Err(msg) => return tool_err(msg),
-    };
-    let limit = match optional_usize(args, "limit", 10) {
-        Ok(v) => v,
         Err(msg) => return tool_err(msg),
     };
     let scope = match optional_str(args, "scope") {
@@ -595,50 +669,90 @@ fn handle_search_anchored(workspace: &WorkspaceIndex, args: &Value) -> Value {
         Ok(v) => v,
         Err(msg) => return tool_err(msg),
     };
+    let limit = match optional_usize(args, "limit", 10) {
+        Ok(v) => v.clamp(1, 50),
+        Err(msg) => return tool_err(msg),
+    };
+    let include_code = match optional_bool(args, "include_code", true) {
+        Ok(v) => v,
+        Err(msg) => return tool_err(msg),
+    };
 
-    match workspace.search_anchored(&AnchorSearchQuery {
-        query,
-        limit,
-        scope,
-        path_prefix,
-        include_tests,
-    }) {
-        Ok(hits) => {
-            if hits.is_empty() {
-                return tool_ok("no anchors matched".to_string());
-            }
-            let mut out = String::with_capacity(hits.len() * 96);
-            for (i, h) in hits.iter().enumerate() {
-                if i > 0 {
-                    out.push('\n');
-                }
-                let owner = match &h.owner {
-                    ResolvedAnchorOwner::Symbol {
-                        qualified_name,
-                        start_line,
-                        end_line,
-                        ..
-                    } => format!(
-                        "{qualified_name}(L{}-{})",
-                        start_line.saturating_add(1),
-                        end_line.saturating_add(1)
-                    ),
-                    ResolvedAnchorOwner::Structural(tag) => tag.clone(),
-                };
-                let text = h.text.replace('\n', " ");
-                out.push_str(&format!(
-                    "[{}] {}:{} owner={} \"{}\"",
-                    scope_label(h.scope),
-                    h.file_path,
-                    h.line.saturating_add(1),
-                    owner,
-                    text.trim()
-                ));
-            }
-            tool_ok(out)
+    let (run_symbols, run_anchors) = match mode {
+        SearchMode::Symbol => (true, false),
+        SearchMode::Anchor => (false, true),
+        SearchMode::Auto => match (kind.is_some(), scope.is_some()) {
+            (true, false) => (true, false),
+            (false, true) => (false, true),
+            _ => (true, true),
+        },
+    };
+
+    let root = workspace.repo_root();
+    let sym_hits = if run_symbols {
+        match workspace.search_symbols(&SymbolSearchQuery {
+            query,
+            limit,
+            kind,
+            language: None,
+            path_prefix,
+            include_tests,
+        }) {
+            Ok(h) => h,
+            Err(err) => return tool_err(err.to_string()),
         }
-        Err(err) => tool_err(err.to_string()),
+    } else {
+        Vec::new()
+    };
+
+    let anc_limit = if run_symbols { limit.min(5) } else { limit };
+    let anc_hits = if run_anchors {
+        match workspace.search_anchored(&AnchorSearchQuery {
+            query,
+            limit: anc_limit,
+            scope,
+            path_prefix,
+            include_tests,
+        }) {
+            Ok(h) => h,
+            Err(err) => return tool_err(err.to_string()),
+        }
+    } else {
+        Vec::new()
+    };
+
+    if run_symbols && !run_anchors {
+        if sym_hits.is_empty() {
+            return tool_ok("no symbols matched".to_string());
+        }
+        return tool_ok(format_symbol_hits(root, &sym_hits, include_code));
     }
+
+    if run_anchors && !run_symbols {
+        if anc_hits.is_empty() {
+            return tool_ok("no anchors matched".to_string());
+        }
+        return tool_ok(format_anchor_hits(root, &anc_hits, include_code));
+    }
+
+    if sym_hits.is_empty() && anc_hits.is_empty() {
+        return tool_ok("no matches".to_string());
+    }
+
+    let mut sections = Vec::with_capacity(2);
+    if !sym_hits.is_empty() {
+        sections.push(format!(
+            "Symbols:\n{}",
+            format_symbol_hits(root, &sym_hits, include_code)
+        ));
+    }
+    if !anc_hits.is_empty() {
+        sections.push(format!(
+            "Anchors:\n{}",
+            format_anchor_hits(root, &anc_hits, include_code)
+        ));
+    }
+    tool_ok(sections.join("\n\n"))
 }
 
 #[cfg(test)]
@@ -647,19 +761,17 @@ mod tests {
     use crate::types::{FileId, Symbol};
 
     #[test]
-    fn tool_definitions_exposes_all_four_tools() {
+    fn tool_definitions_exposes_three_compact_tools() {
         let defs = tool_definitions();
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), 4);
+        assert_eq!(arr.len(), 3);
         let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(
-            names,
-            vec![
-                "get_repo_map",
-                "search_symbols",
-                "search_anchored",
-                "inspect_symbol"
-            ]
+        assert_eq!(names, vec!["get_repo_map", "search", "inspect_symbol"]);
+        let compact = serde_json::to_string(&defs).unwrap();
+        assert!(
+            compact.len() < 1_800,
+            "tools/list exceeded 1800B budget: {} bytes",
+            compact.len()
         );
     }
 
@@ -739,7 +851,8 @@ mod tests {
             lsp_note: Some("partial hierarchy".to_string()),
         };
 
-        let formatted = format_inspect_result(&res, GraphDirection::Both);
+        let formatted =
+            format_inspect_result(&res, GraphDirection::Both, Path::new("/nonexistent"), false);
         assert_eq!(
             formatted,
             concat!(
@@ -806,7 +919,12 @@ mod tests {
             lsp_note: None,
         };
 
-        let formatted = format_inspect_result(&res, GraphDirection::Incoming);
+        let formatted = format_inspect_result(
+            &res,
+            GraphDirection::Incoming,
+            Path::new("/nonexistent"),
+            false,
+        );
         assert_eq!(
             formatted,
             concat!(
@@ -816,5 +934,78 @@ mod tests {
                 "  [sym:4] src/b.rs:1-41 (calls, d1, at L2,L3,L4,L5,L6,+2) app::caller_b"
             )
         );
+    }
+
+    #[test]
+    fn format_inspect_result_inlines_target_and_call_site_snippets() {
+        let dir = std::env::temp_dir().join(format!("setu_tools_inspect_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let mut target_src = String::new();
+        for i in 1..=20 {
+            target_src.push_str(&format!("fn line_{i}() {{}}\n"));
+        }
+        std::fs::write(dir.join("src/app.rs"), target_src).unwrap();
+        std::fs::write(
+            dir.join("src/caller.rs"),
+            "fn a() {\n  target();\n  let x = target();\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/callee.rs"), "fn helper() {\n  // body\n}\n").unwrap();
+
+        let res = InspectResult {
+            target: Symbol {
+                id: SymbolId(7),
+                file_id: FileId(1),
+                name: "target".to_string(),
+                qualified_name: "app::target".to_string(),
+                kind: SymbolKind::Function,
+                start_line: 0,
+                end_line: 19,
+                start_byte: 0,
+                end_byte: 100,
+                signature: "fn target()".to_string(),
+                docstring: String::new(),
+                is_test: false,
+                is_public: true,
+            },
+            target_file_path: "src/app.rs".to_string(),
+            incoming: vec![GraphNeighbor {
+                symbol_id: SymbolId(3),
+                name: "a".to_string(),
+                qualified_name: "caller::a".to_string(),
+                kind: SymbolKind::Function,
+                file_path: "src/caller.rs".to_string(),
+                start_line: 0,
+                end_line: 3,
+                edge_kind: EdgeKind::Calls,
+                depth: 1,
+                call_lines: vec![1, 2],
+            }],
+            outgoing: vec![GraphNeighbor {
+                symbol_id: SymbolId(9),
+                name: "helper".to_string(),
+                qualified_name: "callee::helper".to_string(),
+                kind: SymbolKind::Function,
+                file_path: "src/callee.rs".to_string(),
+                start_line: 0,
+                end_line: 2,
+                edge_kind: EdgeKind::Calls,
+                depth: 1,
+                call_lines: vec![],
+            }],
+            total_incoming: 1,
+            total_outgoing: 1,
+            from_cache: true,
+            lsp_note: None,
+        };
+
+        let formatted = format_inspect_result(&res, GraphDirection::Both, &dir, true);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(formatted.contains("   1 | fn line_1() {}"));
+        assert!(formatted.contains("  ... (+5 more lines)"));
+        assert!(formatted.contains("    L2 | target();"));
+        assert!(formatted.contains("    L3 | let x = target();"));
+        assert!(formatted.contains("    L1 | fn helper() {"));
     }
 }

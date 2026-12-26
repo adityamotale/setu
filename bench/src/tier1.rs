@@ -474,6 +474,23 @@ fn summarize_queries(rows: &[&QueryRow], skip_rg: bool) -> SummaryMetrics {
     }
 }
 
+fn map_suite_tool_call<'a>(tool: &'a str, args: &Value) -> (&'a str, Value) {
+    let mut mapped = args.as_object().cloned().unwrap_or_default();
+    match tool {
+        "search_symbols" => {
+            mapped.insert("mode".to_string(), Value::String("symbol".to_string()));
+            mapped.insert("include_code".to_string(), Value::Bool(false));
+            ("search", Value::Object(mapped))
+        }
+        "search_anchored" => {
+            mapped.insert("mode".to_string(), Value::String("anchor".to_string()));
+            mapped.insert("include_code".to_string(), Value::Bool(false));
+            ("search", Value::Object(mapped))
+        }
+        other => (other, args.clone()),
+    }
+}
+
 fn benchmark_repo(
     root: &Path,
     binary: &Path,
@@ -505,7 +522,8 @@ fn benchmark_repo(
         let expected_files: Vec<String> =
             q.expected_files.iter().map(|p| norm_rel_path(p)).collect();
         let line_range = q.expected_line_range.as_deref();
-        let (setu_text, setu_ms) = client.call_tool(&q.tool, &q.args)?;
+        let (call_name, call_args) = map_suite_tool_call(&q.tool, &q.args);
+        let (setu_text, setu_ms) = client.call_tool(call_name, &call_args)?;
         let setu_bytes = setu_text.len();
         let setu_rank = find_setu_rank(&setu_text, &q.tool, &expected_files, line_range);
 
